@@ -1,0 +1,174 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned x64 and x86 UCRT toolchains
+        shell: pwsh
+        run: |
+          & ./.github/scripts/setup-mingw.ps1
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $env:Path = "$env:MINGW64\bin;$env:MINGW32\bin;" + $env:Path
+          $env:PYTHON = (Get-Command python).Source
+          $env:PYTHONUTF8 = "1"
+          $env:PYTHONIOENCODING = "utf-8"
+          mingw32-make -f Makefile SHELL=cmd.exe check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mingw32-make -f Makefile SHELL=cmd.exe all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/smoke-cli.py dist/x64/SysRecover.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SysRecover-x64-${{ github.sha }}
+          path: dist/x64
+          if-no-files-found: error
+  windows-x86:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned x64 and x86 UCRT toolchains
+        shell: pwsh
+        run: |
+          & ./.github/scripts/setup-mingw.ps1
+
+      - name: Build x86
+        shell: pwsh
+        run: |
+          $env:Path = "$env:MINGW32\bin;$env:MINGW64\bin;" + $env:Path
+          $env:PYTHON = (Get-Command python).Source
+          $env:PYTHONUTF8 = "1"
+          $env:PYTHONIOENCODING = "utf-8"
+          # x86 也跑同一套逻辑单测与门禁（32 位下的指针/整型宽度问题会被抓到）
+          mingw32-make -f Makefile SHELL=cmd.exe ARCH=x86 check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mingw32-make -f Makefile SHELL=cmd.exe ARCH=x86 all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/smoke-cli.py dist\SysRecover_x86.exe dist\SysRecoverCheck_x86.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload x86 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SysRecover-x86-${{ github.sha }}
+          path: |
+            dist/SysRecover_x86.exe
+            dist/SysRecoverUI_x86.exe
+            dist/SysRecoverCheck_x86.exe
+          if-no-files-found: error
+
+  static:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install analyzers
+        shell: pwsh
+        run: |
+          choco install cppcheck shellcheck --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cppcheck
+        shell: pwsh
+        run: |
+          $cpp = "C:\Program Files\Cppcheck\cppcheck.exe"
+          $out = & $cpp --enable=warning,performance --inconclusive `
+            --platform=win64 --std=c++17 `
+            --suppress=missingIncludeSystem --suppress=missingInclude `
+            --inline-suppr `
+            -Isrc -Ithird_party/wimlib `
+            -Ithird_party/duilib-master/DuiLib `
+            -Ithird_party/duilib-master/DuiLib/Control `
+            -Ithird_party/duilib-master/DuiLib/Core `
+            -Ithird_party/duilib-master/DuiLib/Layout `
+            -Ithird_party/duilib-master/DuiLib/Utils src 2>&1
+          $cppExitCode = $LASTEXITCODE
+          $out | Write-Host
+          if ($cppExitCode -ne 0) { exit $cppExitCode }
+          if ($out -match ": error:") { exit 1 }
+
+      - name: ShellCheck
+        shell: pwsh
+        run: |
+          $sc = Get-ChildItem "C:\ProgramData\chocolatey" -Recurse -Filter shellcheck.exe |
+                Select-Object -First 1
+          if (-not $sc) { throw "shellcheck.exe not found" }
+          # Windows checkout may still materialize CRLF despite .gitattributes;
+          # ShellCheck treats literal \r as an error (SC1017). Normalize each
+          # script to LF before analysis so the gate checks content, not EOL.
+          $bad = $false
+          $files = @(
+            "bootfiles/zjrestore-lite.sh", "bootfiles/zjswap.sh",
+            "bootfiles/zjswap-undo.sh", "bootfiles/setup-swap.sh",
+            "bootfiles/zjlog.sh", "bootfiles/alpine/init"
+          )
+          foreach ($f in $files) {
+            $text = [IO.File]::ReadAllText((Join-Path $PWD $f)).Replace("`r`n", "`n")
+            $tmp = Join-Path $env:RUNNER_TEMP ((Split-Path $f -Leaf) + ".sh")
+            [IO.File]::WriteAllText($tmp, $text, [Text.UTF8Encoding]::new($false))
+            & $sc.FullName -S error $tmp
+            if ($LASTEXITCODE -ne 0) { $bad = $true }
+          }
+          if ($bad) { exit 1 }
+
+  # 发布闸门（L2）：两套工具链全量打包 + SHA256SUMS + dist 指针严格校验。
+  # 只产制品、不签名：无代码签名证书时用户首次运行会看到 SmartScreen，
+  # 见 docs/（已知问题）说明。
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pinned x64 and x86 UCRT toolchains
+        shell: pwsh
+        run: |
+          & ./.github/scripts/setup-mingw.ps1
+
+      - name: Package + SHA256
+        shell: pwsh
+        run: |
+          $env:Path = "$env:MINGW64\bin;$env:MINGW32\bin;" + $env:Path
+          $env:PYTHON = (Get-Command python).Source
+          $env:PYTHONUTF8 = "1"
+          $env:PYTHONIOENCODING = "utf-8"
+          $vars = @("MINGW64=$env:MINGW64", "MINGW32=$env:MINGW32")
+          mingw32-make -f Makefile SHELL=cmd.exe $vars package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mingw32-make -f Makefile SHELL=cmd.exe $vars sha256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          mingw32-make -f Makefile SHELL=cmd.exe $vars dist-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: SysRecover-release-${{ github.sha }}
+          path: dist
+          if-no-files-found: error
+

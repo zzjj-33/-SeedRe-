@@ -1,0 +1,24 @@
+/* SeedRecoverUI.rc —— 把提权清单编进 exe 的资源脚本（由 windres 编译）。
+
+   只做一件事：把 SeedRecoverUI.manifest 以 RT_MANIFEST(24) / id=1 的形式嵌入。
+   id 必须是 1（= CREATEPROCESS_MANIFEST_RESOURCE_ID），写成别的值加载器不会读，
+   UAC 也就不会弹。数值 24 是 RT_MANIFEST，不 #include <winuser.h> 以免引入
+   版本相关的宏差异。
+
+   注意：本 GUI 原先 RT_MANIFEST 为空（MinGW GCC 14 起不再自动链接
+   default-manifest.o），所以这里只需嵌入这一份，不会与默认清单冲突。
+
+   2026-11-16 用户定稿：带品牌图标的可执行文件**只有两个** ——
+     1) 根目录通用入口 SeedRecoverUI.exe（x86 启动器，src/launcher/*.rc）；
+     2) x64\SeedRecoverUI.exe（x64 真程序，在子目录里，不和根目录入口混淆）。
+   下面这些**不内嵌**图标：x86 真程序 SeedRecoverUI_x86.exe、CLI、镜像检查、
+   以及两个单文件（SeedRecover-Portable.exe / -CLI.exe），避免用户看到多个
+   一模一样的图标而选错入口。Makefile 在 ARCH=x86 时用 -DZJ_GUI_NO_ICON
+   编本文件，所以同一份 rc 能出两种结果。
+   窗口/任务栏图标一律由 main_win.cpp 运行时读 <AppDir>\resources\SeedRecover.ico，
+   取不到再退回系统默认图标 —— 所以去图标不影响窗口外观。 */
+1 24 "SeedRecoverUI.manifest"
+
+#ifndef ZJ_GUI_NO_ICON
+1 ICON "SeedRecover.ico"
+#endif

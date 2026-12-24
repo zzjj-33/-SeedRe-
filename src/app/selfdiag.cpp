@@ -1,0 +1,1204 @@
+#include "selfdiag.h"
+
+#include "ops.h"  // CheckStagedTaskState / CleanupStaleStagedTask（PIT-198）
+#include "staged_identity.h"
+
+#include <windows.h>
+#include <shlobj.h>  // SHGetFolderPathW（桌面路径）
+
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <cwctype>
+#include <vector>
+
+#include "wimlib.h"
+#include "../boot/grub.h"  // MountEsp / UnmountEsp（ESP 日志收集）
+#include "../boot/uefi.h"
+#include "../common/crash.h"  // WriteProcessMiniDump / FindProcessIdsByName
+#include "../common/i18n.h"
+#include "../common/logger.h"
+#include "../common/process.h"
+#include "../common/refscan.h"
+#include "../common/relocate.h"
+#include "../common/rescue_decision.h"  // DecideRescueReport（纯逻辑，单测覆盖）
+#include "../common/selfarch.h"
+#include "../common/units.h"
+#include "../common/version.h"
+#include "../common/zip.h"
+#include "../disk/disk.h"
+
+namespace seedrecover {
+namespace selfdiag_detail {
+
+const unsigned long long kCopyCapBytes = 32ull << 20;  // 单文件搬运上限（大件只进清单）
+
+std::string ToUtf8(const std::wstring& w) {
+    if (w.empty())
+        return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr,
+                                nullptr);
+    std::string s(n > 0 ? n - 1 : 0, 0);
+    if (n > 0)
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &s[0], n, nullptr,
+                            nullptr);
+    return s;
+}
+
+bool WriteUtf8File(const std::wstring& path, const std::string& data) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD wr = 0;
+    BOOL ok = WriteFile(h, data.data(), (DWORD)data.size(), &wr, nullptr);
+    CloseHandle(h);
+    return ok && wr == data.size();
+}
+
+bool IsAdmin() {
+    BOOL isAdmin = FALSE;
+    PSID adminGroup = nullptr;
+    SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
+    if (AllocateAndInitializeSid(&ntAuth, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &adminGroup)) {
+        CheckTokenMembership(nullptr, adminGroup, &isAdmin);
+        FreeSid(adminGroup);
+    }
+    return isAdmin == TRUE;
+}
+
+// 复制单个文件进收集目录：覆盖前/后都归零属性（grldr/menu.lst 是 Hidden+System，
+// 别把隐藏属性带进日志，否则用户打包时看不见）。
+bool CopyOneFile(const std::wstring& src, const std::wstring& dst) {
+    SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL);
+    if (!CopyFileW(src.c_str(), dst.c_str(), FALSE))
+        return false;
+    SetFileAttributesW(dst.c_str(), FILE_ATTRIBUTE_NORMAL);
+    return true;
+}
+
+// 递归搬运小目录（bootfix/scripts/logs）：>32MB 的文件跳过（只进清单）。
+int CopySmallTree(const std::wstring& src, const std::wstring& dst, int depth) {
+    if (depth > 6)
+        return 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((src + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    int n = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        std::wstring s = src + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            std::wstring d = dst + L"\\" + fd.cFileName;
+            CreateDirectoryW(d.c_str(), nullptr);
+            n += CopySmallTree(s, d, depth + 1);
+        } else {
+            LARGE_INTEGER li{};
+            li.LowPart = fd.nFileSizeLow;
+            li.HighPart = fd.nFileSizeHigh;
+            if ((unsigned long long)li.QuadPart > kCopyCapBytes)
+                continue;
+            CreateDirectoryW(dst.c_str(), nullptr);
+            if (CopyOneFile(s, dst + L"\\" + fd.cFileName))
+                ++n;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+// 目录清单（内核/initramfs 等大件不搬，但要让排查者知道"文件在不在、多大"）。
+void ListingRec(const std::wstring& dir, const std::wstring& rel,
+                std::string& out) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        std::wstring child = rel + fd.cFileName;
+        if (isDir) {
+            out += "[D] " + ToUtf8(child) + "\r\n";
+            ListingRec(dir + L"\\" + fd.cFileName, child + L"\\", out);
+        } else {
+            LARGE_INTEGER li{};
+            li.LowPart = fd.nFileSizeLow;
+            li.HighPart = fd.nFileSizeHigh;
+            char sz[32];
+            snprintf(sz, sizeof(sz), " %llu", (unsigned long long)li.QuadPart);
+            out += "    " + ToUtf8(child) + sz + "\r\n";
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// 复用调用方的磁盘表（调用方没给就枚举一次存进 cache）。
+// 为什么要复用：一次启动里 diag.txt / list.txt / 部署痕迹收集各枚举一遍，
+// 而「每个盘符收一次」还意味着**每个盘符各枚举一遍**（26 个盘符 = 26 次）；
+// 枚举要对每个 PhysicalDriveN 开句柄发 IOCTL，插着慢速 USB2 盘时每次都能
+// 卡住数秒 → 累加成用户看到的"启动 20 秒不出界面"（问题 2，2026-10-12）。
+const std::vector<seedrecover::DiskInfo>& UseDisks(
+    const std::vector<seedrecover::DiskInfo>* in,
+    std::vector<seedrecover::DiskInfo>& cache) {
+    if (in) return *in;
+    cache = seedrecover::EnumerateDisks();
+    return cache;
+}
+
+int CollectOneDrive(wchar_t letter, const std::wstring& dstBase,
+                    const std::vector<seedrecover::DiskInfo>* disks) {
+    wchar_t rootBuf[5] = {letter, L':', L'\\', 0};
+    std::wstring root = rootBuf;
+    if (GetDriveTypeW(rootBuf) != DRIVE_FIXED)
+        return 0;
+    int n = 0;
+    // 目录名带物理身份（_dNpM）：PE 与正常 Windows 盘符不一致（客户支持包里
+    // collected\C 与 list.txt 的盘符互相打架）——配合 drive-map.txt 就能对上号。
+    std::wstring identity;
+    std::vector<seedrecover::DiskInfo> dsCache;
+    for (const auto& d : UseDisks(disks, dsCache)) {
+        for (const auto& p : d.parts) {
+            if (!p.letter.empty() && towupper(p.letter[0]) == towupper(letter)) {
+                identity = L"_d" + std::to_wstring(d.index) + L"p" +
+                           std::to_wstring(p.partNumber);
+                break;
+            }
+        }
+        if (!identity.empty())
+            break;
+    }
+    std::wstring dst = dstBase + L"\\" + std::wstring(1, letter) + identity;
+
+    // 1) 盘根上我们放的文件（BIOS 链 + 契约 + 引导期日志 + 黑匣子三件套）
+    const wchar_t* names[] = {L"grldr",
+                              L"grldr.mbr",
+                              L"menu.lst",
+                              L"restore-task.conf",
+                              L"restore-task.json",
+                              L"zjrestore-boot.log",
+                              L"SeedRecover-last.log",
+                              L"SeedRecover-probe.txt",
+                              L"SeedRecover-status.txt",
+                              L"SeedRecover-apply.out",
+                              L"SeedRecover-mkntfs.out",
+                              L"SeedRecover-esp.out"};
+    for (const wchar_t* nm : names) {
+        std::wstring s = root + nm;
+        if (GetFileAttributesW(s.c_str()) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        CreateDirectoryW(dst.c_str(), nullptr);
+        if (CopyOneFile(s, dst + L"\\" + nm))
+            ++n;
+    }
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((root + L"_seedre*.log").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            CreateDirectoryW(dst.c_str(), nullptr);
+            if (CopyOneFile(root + fd.cFileName,
+                            dst + L"\\" + fd.cFileName))
+                ++n;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+
+    // 2) <盘>\SeedRecover 里的补全包/救援脚本/旧日志 + 整树清单。
+    //    ⚠️ 若这个 SeedRecover 就是当前日志根（软件在系统盘时 = <数据盘>\SeedRecover），
+    //    必须跳过 —— 否则把 logs 自己搬进 logs\collected，会越滚越大。
+    std::wstring zjr = root + L"SeedRecover";
+    if (GetFileAttributesW(zjr.c_str()) != INVALID_FILE_ATTRIBUTES &&
+        _wcsicmp(zjr.c_str(), seedrecover::LogBaseDir().c_str()) != 0) {
+        std::wstring zdst = dst + L"\\SeedRecover";
+        CreateDirectoryW(zdst.c_str(), nullptr);
+        for (const wchar_t* sub : {L"bootfix", L"scripts", L"logs", L"ea"})
+            n += CopySmallTree(zjr + L"\\" + sub, zdst + L"\\" + sub, 0);
+        // 救援构建戳（A6）+ 来源标记（PIT-156，救援层 EA 块写的 source.txt：
+        // 这份残留是谁放的、软件在哪）——核对盘上救援/还原是哪一版、哪来的。
+        for (const wchar_t* f : {L"rescue-build.txt", L"source.txt"}) {
+            std::wstring p = zjr + L"\\" + f;
+            if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES)
+                continue;
+            CreateDirectoryW(zdst.c_str(), nullptr);
+            if (CopyOneFile(p, zdst + L"\\" + f))
+                ++n;
+        }
+        std::string listing;
+        ListingRec(zjr, L"SeedRecover\\", listing);
+        if (WriteUtf8File(dst + L"\\SeedRecover-listing.txt", listing))
+            ++n;
+    }
+
+    // 3) 兜底日志窝：软件目录找不到时救援层把日志写到 <盘根>\SeedRecover-logs
+    //    （用户 2026-10-04 规格 3/4：先保证有地方放；收集后再从该分区清掉）。
+    std::wstring fbr = root + L"SeedRecover-logs";
+    if (GetFileAttributesW(fbr.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring fdst = dst + L"\\SeedRecover-logs";
+        CreateDirectoryW(fdst.c_str(), nullptr);
+        n += CopySmallTree(fbr, fdst, 0);
+    }
+    return n;
+}
+
+// ESP（UEFI 无盘符）：临时 mountvol 挂上，收 \EFI\SeedRecover\logs\*（黑匣子回执
+// 与完整日志）以及意外落在 ESP 根的黑匣子三件套。失败静默返回 0。
+int CollectEspFiles(const std::wstring& dstBase) {
+    std::string log;
+    std::wstring esp = seedrecover::MountEsp(log);
+    bool temp = !esp.empty();
+    if (esp.empty()) {
+        seedrecover::PartitionInfo fb;
+        if (seedrecover::FindEspPartitionFallback(fb) && !fb.letter.empty())
+            esp = fb.letter + L":\\";
+    }
+    if (esp.empty())
+        return 0;
+    int n = 0;
+    std::wstring logs = esp + L"EFI\\SeedRecover\\logs";
+    if (GetFileAttributesW(logs.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring dst = dstBase + L"\\ESP_SeedRecover";
+        CreateDirectoryW(dst.c_str(), nullptr);
+        n += CopySmallTree(logs, dst, 0);
+        std::string listing;
+        ListingRec(esp + L"EFI\\SeedRecover", L"EFI\\SeedRecover\\", listing);
+        if (WriteUtf8File(dstBase + L"\\ESP_SeedRecover-listing.txt", listing))
+            ++n;
+    }
+    for (const wchar_t* nm : {L"SeedRecover-last.log", L"SeedRecover-probe.txt",
+                              L"SeedRecover-status.txt"}) {
+        std::wstring s = esp + nm;
+        if (GetFileAttributesW(s.c_str()) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        std::wstring dst = dstBase + L"\\ESP";
+        CreateDirectoryW(dst.c_str(), nullptr);
+        if (CopyOneFile(s, dst + L"\\" + nm))
+            ++n;
+    }
+    if (temp)
+        seedrecover::UnmountEsp(esp, log);
+    return n;
+}
+
+// ── 支持包（「日志」按钮 / `support` 命令）用的小工具 ─────────────────────
+const unsigned long long kZipFileCap = 64ull << 20;  // 单文件上限（防意外巨物）
+
+std::wstring ZipStamp() {
+    SYSTEMTIME st = {};
+    GetLocalTime(&st);
+    wchar_t b[32] = {};
+    swprintf(b, 32, L"%04u%02u%02u-%02u%02u%02u", st.wYear, st.wMonth, st.wDay,
+             st.wHour, st.wMinute, st.wSecond);
+    return b;
+}
+
+bool RemoveTreeAny(const std::wstring& dir) {
+    std::wstring pat = dir + L"\\*";
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+                continue;
+            std::wstring p = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                RemoveTreeAny(p);
+            } else {
+                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(p.c_str());
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+    return true;
+}
+
+// 递归收进 zip；skipFull = 输出包自身（避免把正在写的 zip 打进自己）。
+int ZipAddTree(seedrecover::ZipWriter& zip, const std::wstring& dir,
+               const std::wstring& prefix, int depth,
+               const std::wstring& skipFull, int& added) {
+    if (depth < 0)
+        return added;
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return added;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        std::wstring full = dir + L"\\" + fd.cFileName;
+        if (!skipFull.empty() &&
+            _wcsicmp(full.c_str(), skipFull.c_str()) == 0)
+            continue;
+        std::wstring childPrefix =
+            prefix.empty() ? std::wstring(fd.cFileName)
+                           : prefix + L"/" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            ZipAddTree(zip, full, childPrefix, depth - 1, skipFull, added);
+        } else {
+            LARGE_INTEGER li = {};
+            li.LowPart = fd.nFileSizeLow;
+            li.HighPart = fd.nFileSizeHigh;
+            if ((unsigned long long)li.QuadPart > kZipFileCap)
+                continue;
+            if (zip.AddFile(full, ToUtf8(childPrefix)))
+                ++added;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return added;
+}
+
+// 事件日志 → 文本（Application Hang/Error、System 存储错误、System 错误级）。
+// wevtutil 在 PE 里可能缺失 → 返回 false，调用方照常出包。
+bool ExportEventLogsTo(const std::wstring& dir, int& n) {
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring wevt = seedrecover::SysToolPath(L"wevtutil.exe");
+    if (GetFileAttributesW(wevt.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    struct Q { const wchar_t* file; const wchar_t* args; };
+    const Q q[] = {
+        {L"application-hang.txt",
+         L"qe Application \"/q:*[System[Provider[@Name='Application Hang']]]\" "
+         L"/f:text /rd:true /c:50"},
+        {L"application-error.txt",
+         L"qe Application \"/q:*[System[Provider[@Name='Application Error']]]\" "
+         L"/f:text /rd:true /c:100"},
+        {L"system-storage.txt",
+         L"qe System \"/q:*[System[Provider[@Name='Ntfs' or @Name='disk' or "
+         L"@Name='volmgr' or @Name='volsnap' or @Name='storahci' or "
+         L"@Name='stornvme']]]\" /f:text /rd:true /c:200"},
+        {L"system-errors.txt",
+         L"qe System \"/q:*[System[(Level=1 or Level=2)]]\" /f:text /rd:true "
+         L"/c:200"},
+    };
+    for (const Q& e : q) {
+        std::string out;
+        int rc = seedrecover::RunProcess(wevt, e.args, out);
+        if (rc < 0)
+            continue;
+        if (WriteUtf8File(dir + L"\\" + e.file, out))
+            ++n;
+    }
+    return n > 0;
+}
+
+// ── 壳扩展审计（用户 2026-10-05 规格）────────────────────────────────────
+// "还原后桌面右键转圈 / explorer 卡死"的头号原因是第三方 shell 扩展死锁或
+// DLL 缺失。枚举右键菜单处理器 / 图标叠加 / ShellExecuteHooks，解析到
+// InprocServer32 的 DLL 并检查文件是否存在（缺失标 *** MISSING ***）。
+std::wstring ResolveClsidDll(const wchar_t* clsid) {
+    if (!clsid || !clsid[0])
+        return {};
+    std::wstring c = clsid;
+    if (c[0] != L'{')
+        c = L"{" + c + L"}";
+    HKEY k = nullptr;
+    std::wstring sub = L"CLSID\\" + c + L"\\InprocServer32";
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, sub.c_str(), 0, KEY_READ, &k) !=
+        ERROR_SUCCESS)
+        return L"<no InprocServer32>";
+    wchar_t p[1024] = {};
+    DWORD cb = sizeof(p) - 2, t = 0;
+    RegQueryValueExW(k, nullptr, nullptr, &t, (LPBYTE)p, &cb);
+    RegCloseKey(k);
+    std::wstring d = p;
+    if (!d.empty() && d[0] == L'"') {
+        size_t e = d.find(L'"', 1);
+        if (e != std::wstring::npos)
+            d = d.substr(1, e - 1);
+    } else {
+        size_t pos = d.find(L".dll");
+        if (pos != std::wstring::npos)
+            d = d.substr(0, pos + 4);
+        else {
+            size_t sp = d.find(L' ');
+            if (sp != std::wstring::npos)
+                d = d.substr(0, sp);
+        }
+    }
+    if (!d.empty()) {
+        wchar_t ex[1200] = {};
+        ExpandEnvironmentStringsW(d.c_str(), ex, 1200);
+        d = ex;
+    }
+    return d;
+}
+
+void AuditExtOne(const char* scope, const wchar_t* name, const wchar_t* clsid,
+                 std::string& out) {
+    std::wstring dll = ResolveClsidDll(clsid);
+    // 只有"解析出真实路径但文件不存在"才算 MISSING；`<no InprocServer32>`
+    // 是部分 Windows 内建处理器的正常形态（如 Taskband Pin），不当故障。
+    bool missing = !dll.empty() && dll[0] != L'<' &&
+                   GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES;
+    char n1[512] = {}, c1[256] = {}, d1[2048] = {};
+    WideCharToMultiByte(CP_UTF8, 0, name ? name : L"", -1, n1, sizeof(n1),
+                        nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, clsid ? clsid : L"", -1, c1, sizeof(c1),
+                        nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, dll.c_str(), -1, d1, sizeof(d1), nullptr,
+                        nullptr);
+    char buf[3200];
+    snprintf(buf, sizeof(buf), "[diag] shellext %s\\%s clsid=%s dll=%s%s\n",
+             scope, n1, c1[0] ? c1 : "-", d1[0] ? d1 : "(none)",
+             missing ? "  *** MISSING ***" : "");
+    out += buf;
+}
+
+// 子键形态（子键名 = 处理程序名，默认值 = CLSID）
+void AuditExtSubkeys(HKEY root, const wchar_t* sub, const char* scope,
+                     std::string& out) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[256] = {};
+        DWORD nl = 255;
+        if (RegEnumKeyExW(k, i, name, &nl, nullptr, nullptr, nullptr, nullptr) !=
+            ERROR_SUCCESS)
+            break;
+        HKEY h = nullptr;
+        if (RegOpenKeyExW(k, name, 0, KEY_READ, &h) != ERROR_SUCCESS)
+            continue;
+        wchar_t clsid[128] = {};
+        DWORD cb = sizeof(clsid) - 2, t = 0;
+        RegQueryValueExW(h, nullptr, nullptr, &t, (LPBYTE)clsid, &cb);
+        RegCloseKey(h);
+        // 两种注册形态都要认：子键名=友好名、默认值=CLSID（常见）；
+        // 或子键名=CLSID、默认值=显示名（如 Taskband Pin）→ 交换。
+        if (name[0] == L'{')
+            AuditExtOne(scope, clsid, name, out);
+        else
+            AuditExtOne(scope, name, clsid, out);
+    }
+    RegCloseKey(k);
+}
+
+// 值形态（值名 = CLSID，数据 = 描述；如 ShellExecuteHooks）
+void AuditExtValues(HKEY root, const wchar_t* sub, const char* scope,
+                    std::string& out) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, sub, 0, KEY_READ, &k) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[256] = {};
+        DWORD nl = 255;
+        BYTE data[512] = {};
+        DWORD dl = sizeof(data) - 2, t = 0;
+        if (RegEnumValueW(k, i, name, &nl, nullptr, &t, data, &dl) !=
+            ERROR_SUCCESS)
+            break;
+        // 值形态：值名 = CLSID，数据 = 描述（如 ShellExecuteHooks）
+        AuditExtOne(scope, reinterpret_cast<const wchar_t*>(data), name,
+                    out);
+    }
+    RegCloseKey(k);
+}
+
+// ── 救援层黑匣子回执（SeedRecover-status.txt，用户 2026-10-04 规格 2）────────
+std::wstring Utf8ToW(const std::string& s) {
+    if (s.empty())
+        return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 0 ? n - 1 : 0, 0);
+    if (n > 0)
+        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+}
+
+void FindStatusFiles(const std::wstring& dir, int depth,
+                     std::vector<std::wstring>& out) {
+    if (depth < 0)
+        return;
+    WIN32_FIND_DATAW fd = {};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        std::wstring full = dir + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            FindStatusFiles(full, depth - 1, out);
+        else if (_wcsicmp(fd.cFileName, L"SeedRecover-status.txt") == 0)
+            out.push_back(full);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// 屏幕截图（BMP，24bpp；用户 2026-10-05 规格）：支持包里带一张现场画面。
+// GDI BitBlt 抓桌面 → 写标准 BMP（零依赖、PE 可用）。
+bool CaptureScreenBmp(const std::wstring& path) {
+    HWND desk = GetDesktopWindow();
+    HDC dc = GetDC(desk);
+    if (!dc)
+        return false;
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    bool written = false;
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    if (mem && bmp) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        if (BitBlt(mem, 0, 0, w, h, dc, 0, 0, SRCCOPY)) {
+            BITMAPINFO bi = {};
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 24;
+            bi.bmiHeader.biCompression = BI_RGB;
+            DWORD stride = ((DWORD)w * 3 + 3) & ~3u;
+            DWORD imgSize = stride * (DWORD)h;
+            std::vector<unsigned char> pix(imgSize);
+            if (GetDIBits(mem, bmp, 0, (UINT)h, pix.data(), &bi,
+                          DIB_RGB_COLORS)) {
+                BITMAPFILEHEADER fh = {};
+                fh.bfType = 0x4D42;
+                fh.bfOffBits = sizeof(fh) + sizeof(BITMAPINFOHEADER);
+                fh.bfSize = fh.bfOffBits + imgSize;
+                HANDLE hf = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                                        nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    DWORD wr = 0;
+                    written =
+                        WriteFile(hf, &fh, sizeof(fh), &wr, nullptr) &&
+                        WriteFile(hf, &bi.bmiHeader, sizeof(bi.bmiHeader), &wr,
+                                  nullptr) &&
+                        WriteFile(hf, pix.data(), imgSize, &wr, nullptr);
+                    CloseHandle(hf);
+                }
+            }
+        }
+        SelectObject(mem, old);
+    }
+    if (bmp)
+        DeleteObject(bmp);
+    if (mem)
+        DeleteDC(mem);
+    ReleaseDC(desk, dc);
+    return written;
+}
+
+bool ReadSmallFile(const std::wstring& path, std::string& text) {
+    std::string detail;
+    return ReadStagedTextFile(path, text, detail);
+}
+
+std::string StatusField(const std::string& text, const char* key) {
+    std::string k = std::string(key) + "=";
+    size_t p = 0;
+    while (p <= text.size()) {
+        size_t e = text.find('\n', p);
+        std::string line = text.substr(
+            p, e == std::string::npos ? std::string::npos : e - p);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.compare(0, k.size(), k) == 0)
+            return line.substr(k.size());
+        if (e == std::string::npos)
+            break;
+        p = e + 1;
+    }
+    return std::string();
+}
+
+std::wstring StatusStepText(const std::string& s) {
+    if (s == "image-not-found")
+        return seedrecover::Tr(L"找不到镜像文件");
+    if (s == "target-not-found")
+        return seedrecover::Tr(L"找不到目标分区");
+    if (s == "mkntfs-failed")
+        return seedrecover::Tr(L"格式化目标分区失败");
+    if (s == "apply-failed")
+        return seedrecover::Tr(L"应用镜像失败");
+    if (s == "contract-mismatch")
+        return seedrecover::Tr(L"程序与救援层版本不匹配");
+    if (s == "no-task")
+        return seedrecover::Tr(L"没有找到还原任务");
+    if (s == "task-unreadable")
+        return seedrecover::Tr(L"还原任务文件读不到");
+    if (s == "interrupted")
+        return seedrecover::Tr(L"执行中断");
+    if (s == "caps-missing")
+        return seedrecover::Tr(L"救援环境缺少必需组件");
+    if (s == "unsupported-image")
+        return seedrecover::Tr(L"不支持的系统镜像");
+    if (s == "reparse-unsettable")
+        return seedrecover::Tr(L"镜像含无法还原的重解析点");
+    if (s == "efs-encrypted")
+        return seedrecover::Tr(L"镜像含 EFS 加密文件（还原后会变成空文件）");
+    if (s == "swap-missing")
+        return seedrecover::Tr(L"新系统解压数据不完整");
+    if (s == "swap-failed")
+        return seedrecover::Tr(L"新系统交换失败");
+    if (s == "returnold-missing")
+        return seedrecover::Tr(L"未找到旧系统数据");
+    if (s == "returnold-failed")
+        return seedrecover::Tr(L"返回旧系统失败");
+    return Utf8ToW(s);
+}
+
+}  // namespace selfdiag_detail
+
+using namespace selfdiag_detail;
+
+int DiagReportText(std::string& out, const std::vector<DiskInfo>* disks) {
+    char buf[640];
+    snprintf(buf, sizeof(buf), "[diag] admin=%s\n", IsAdmin() ? "yes" : "no");
+    out += buf;
+    snprintf(buf, sizeof(buf), "[diag] firmware=%s\n",
+             seedrecover::IsUefiFirmware() ? "UEFI" : "BIOS");
+    out += buf;
+    if (seedrecover::IsUefiFirmware()) {
+        snprintf(buf, sizeof(buf), "[diag] secureboot=%s\n",
+                 seedrecover::IsSecureBootEnabled() ? Tr("ON (需签名引导)") : "off");
+        out += buf;
+        std::string detail;
+        bool installed = seedrecover::UefiBootEntryExists(detail);
+        snprintf(buf, sizeof(buf), "[diag] uefi boot entry=%s (%s)\n",
+                 installed ? "installed" : "not installed", detail.c_str());
+        out += buf;
+        // PIT-208：BootOrder 快照 —— 开机"先启动谁"是还原后不进系统的头号嫌疑，
+        // 以前日志里只有"我们的条目在不在"，没有固件真实顺序。
+        {
+            std::vector<std::string> bo;
+            seedrecover::UefiBootOrderSummary(bo);
+            for (size_t i = 0; i < bo.size(); ++i) {
+                out += "[diag] uefi bootorder: ";
+                if (i == 0)
+                    out += "(first) ";
+                out += bo[i];
+                out += "\n";
+            }
+            if (bo.empty())
+                out += "[diag] uefi bootorder: <empty or unreadable>\n";
+        }
+        // P6：固件信任哪张微软 UEFI CA（决定我们的救援环境能不能起来）
+        int ca = seedrecover::FirmwareTrustedUefiCas();
+        snprintf(buf, sizeof(buf), "[diag] firmware db: CA2011=%s CA2023=%s\n",
+                 (ca & seedrecover::kFirmwareCa2011) ? "yes" : "no",
+                 (ca & seedrecover::kFirmwareCa2023) ? "yes" : "no");
+        out += buf;
+        if (ca && !(ca & seedrecover::kFirmwareCa2011) &&
+            (ca & seedrecover::kFirmwareCa2023))
+            out += Tr("[diag] WARN: 本机固件只信任 CA2023，而我们的救援环境用 CA2011 " "签名 → 可能起不来（见 PLAN.md §11 备选 B/C）\n");
+    }
+    int rc = wimlib_global_init(0);
+    snprintf(buf, sizeof(buf), "[diag] wimlib_global_init -> %d (%s)\n", rc,
+             rc == 0 ? "OK" : "FAIL");
+    out += buf;
+    if (rc == 0)
+        wimlib_global_cleanup();
+    snprintf(buf, sizeof(buf), "[diag] version=%s\n", SEEDRECOVER_VERSION);
+    out += buf;
+    // 工具路径自检：32 位 exe 在 64 位 Windows 上必须命中原生 System32（WOW64/Sysnative），
+    // 否则写 BCD / 修引导会「找不到文件」。见 src/common/process.cpp::SysToolPath。
+    {
+        BOOL wow = FALSE;
+        IsWow64Process(GetCurrentProcess(), &wow);
+        std::wstring bcdedit = seedrecover::SysToolPath(L"bcdedit.exe");
+        std::wstring bcdboot = seedrecover::SysToolPath(L"bcdboot.exe");
+        char p1[MAX_PATH * 2] = {}, p2[MAX_PATH * 2] = {};
+        WideCharToMultiByte(CP_UTF8, 0, bcdedit.c_str(), -1, p1, sizeof(p1),
+                            nullptr, nullptr);
+        WideCharToMultiByte(CP_UTF8, 0, bcdboot.c_str(), -1, p2, sizeof(p2),
+                            nullptr, nullptr);
+        snprintf(buf, sizeof(buf),
+                 "[diag] proc=%s wow64=%s\n"
+                 "[diag] tools: bcdedit=%s (%s), bcdboot=%s (%s)\n",
+                 sizeof(void*) == 4 ? "x86" : "x64", wow ? "yes" : "no", p1,
+                 GetFileAttributesW(bcdedit.c_str()) != INVALID_FILE_ATTRIBUTES
+                     ? "ok" : "MISSING",
+                 p2,
+                 GetFileAttributesW(bcdboot.c_str()) != INVALID_FILE_ATTRIBUTES
+                     ? "ok" : "MISSING");
+        out += buf;
+    }
+    std::wstring exeDir = seedrecover::AppDir();
+    char narrow[MAX_PATH * 2] = {};
+    WideCharToMultiByte(CP_UTF8, 0, exeDir.c_str(), -1, narrow, sizeof(narrow),
+                        nullptr, nullptr);
+    snprintf(buf, sizeof(buf), "[diag] exe_dir=%s\n", narrow);
+    out += buf;
+    // 日志根（PIT-105）：软件在系统盘时是 <数据盘>\SeedRecover（还原系统盘后仍在）
+    std::wstring logBase = seedrecover::LogBaseDir();
+    char nl[MAX_PATH * 2] = {};
+    WideCharToMultiByte(CP_UTF8, 0, logBase.c_str(), -1, nl, sizeof(nl),
+                        nullptr, nullptr);
+    snprintf(buf, sizeof(buf), "[diag] log_dir=%s\n", nl);
+    out += buf;
+    // 第三方装机/一键还原工具残留（PIT-139 · 问题 1）：只读证据 —— 我们从不
+    // 创建、也从不删除这类目录，还原 = 如实写回镜像内容，第三方镜像里带的
+    // 文件会被原样还原出来（由镜像作者的工具生成，与本程序无关）。
+    // 下面另列我们自己的引导资产，方便与之对照。输出保持 ASCII（机器可读）。
+    {
+        static const wchar_t* kThirdParty[] = {
+            L"OneKeyGhost", L"OKGHOST",  L"HotInstall",  L"SysHotInstall",
+            L"OneKeyRestore", L"YJDT",   L"SWSetup",     L"SkyInstall",
+            L"PETools",
+        };
+        static const wchar_t* kOurs[] = {L"grldr", L"grldr.mbr", L"menu.lst",
+                                         L"SeedRecover"};
+        std::string tp, ours;
+        for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+            wchar_t root[5] = {letter, L':', L'\\', L'\0', L'\0'};
+            if (::GetDriveTypeW(root) != DRIVE_FIXED) continue;
+            std::wstring r(root);
+            auto app = [](std::string& s, wchar_t l, const wchar_t* n) {
+                if (!s.empty()) s += ' ';
+                char tag[8] = {};
+                // 写成 `D:\SeedRecover` 而非 `D:SeedRecover` —— 后者会被读成
+                // D: 盘上的相对路径，现场看支持包时容易误判（PIT-139）。
+                snprintf(tag, sizeof(tag), "%c:\\", (char)l);
+                char nm[64] = {};
+                WideCharToMultiByte(CP_UTF8, 0, n, -1, nm, sizeof(nm), nullptr,
+                                    nullptr);
+                s += tag;
+                s += nm;
+            };
+            for (const wchar_t* n : kThirdParty)
+                if (::GetFileAttributesW((r + n).c_str()) !=
+                    INVALID_FILE_ATTRIBUTES)
+                    app(tp, letter, n);
+            for (const wchar_t* n : kOurs)
+                if (::GetFileAttributesW((r + n).c_str()) !=
+                    INVALID_FILE_ATTRIBUTES)
+                    app(ours, letter, n);
+        }
+        snprintf(buf, sizeof(buf), "[diag] third-party-tools: %s\n",
+                 tp.empty() ? "(none)" : tp.c_str());
+        out += buf;
+        snprintf(buf, sizeof(buf), "[diag] ours-boot-assets: %s\n",
+                 ours.empty() ? "(none)" : ours.c_str());
+        out += buf;
+    }
+    // 存储/USB 控制器清单（用户 2026-10-04 需求，A5）：救援层排查"驱动覆盖/行为
+    // 差异"时，必须能知道这台机器用的什么控制器。⚠️ `Enum\PCI` 受 ACL 保护
+    //（管理员也读不到，实测），改走 `Control\Class\{设备类GUID}`（可读）：
+    // 记录 驱动描述 / 服务 / 匹配的 PCI ID（MatchingDeviceId）。
+    {
+        const wchar_t* clsKeys[] = {
+            L"SYSTEM\\CurrentControlSet\\Control\\Class\\"
+            L"{4d36e97b-e325-11ce-bfc1-08002be10318}",  // SCSIAdapter
+            L"SYSTEM\\CurrentControlSet\\Control\\Class\\"
+            L"{4d36e96a-e325-11ce-bfc1-08002be10318}",  // HDC
+            L"SYSTEM\\CurrentControlSet\\Control\\Class\\"
+            L"{36fc9e60-c465-11cf-8056-444553540000}",  // USB
+        };
+        const char* clsName[] = {"SCSIAdapter", "HDC", "USB"};
+        for (int ci = 0; ci < 3; ++ci) {
+            HKEY k = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, clsKeys[ci], 0, KEY_READ,
+                              &k) != ERROR_SUCCESS)
+                continue;
+            for (DWORD i = 0; i < 200; ++i) {
+                wchar_t sub[32] = {};
+                swprintf(sub, 32, L"%04u", i);
+                HKEY d = nullptr;
+                if (RegOpenKeyExW(k, sub, 0, KEY_READ, &d) != ERROR_SUCCESS)
+                    continue;
+                wchar_t desc[160] = {}, svc[128] = {}, mid[200] = {};
+                for (int f = 0; f < 3; ++f) {
+                    const wchar_t* nm =
+                        f == 0 ? L"DriverDesc"
+                               : (f == 1 ? L"Service" : L"MatchingDeviceId");
+                    wchar_t* b = f == 0 ? desc : (f == 1 ? svc : mid);
+                    DWORD cb = f == 0 ? sizeof(desc) - 2
+                                      : (f == 1 ? sizeof(svc) - 2
+                                                : sizeof(mid) - 2);
+                    DWORD t = 0;
+                    RegQueryValueExW(d, nm, nullptr, &t, (LPBYTE)b, &cb);
+                }
+                RegCloseKey(d);
+                if (!desc[0] && !mid[0])
+                    continue;
+                char b1[320] = {}, b2[400] = {}, b3[128] = {};
+                WideCharToMultiByte(CP_UTF8, 0, desc, -1, b1, sizeof(b1), nullptr,
+                                    nullptr);
+                WideCharToMultiByte(CP_UTF8, 0, mid, -1, b2, sizeof(b2), nullptr,
+                                    nullptr);
+                WideCharToMultiByte(CP_UTF8, 0, svc, -1, b3, sizeof(b3), nullptr,
+                                    nullptr);
+                snprintf(buf, sizeof(buf),
+                         "[diag] pci-ctrl class=%s desc=\"%s\" service=%s id=%s\n",
+                         clsName[ci], b1, b3[0] ? b3 : "-", b2[0] ? b2 : "-");
+                out += buf;
+            }
+            RegCloseKey(k);
+        }
+    }
+    // 整机/主板/BIOS 标识 + 关键环境变量（用户 2026-10-05 规格）：硬件兼容排查
+    //（"是不是缺/错驱动、什么机型"）第一步要看的东西，全部零依赖（注册表/env）。
+    {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                          L"HARDWARE\\DESCRIPTION\\System\\BIOS", 0, KEY_READ,
+                          &k) == ERROR_SUCCESS) {
+            const wchar_t* vals[] = {
+                L"SystemManufacturer", L"SystemProductName",
+                L"BaseBoardManufacturer", L"BaseBoardProduct",
+                L"BIOSVendor", L"BIOSVersion", L"BIOSReleaseDate"};
+            for (const wchar_t* v : vals) {
+                wchar_t b[256] = {};
+                DWORD cb = sizeof(b) - 2, t = 0;
+                if (RegQueryValueExW(k, v, nullptr, &t, (LPBYTE)b, &cb) !=
+                        ERROR_SUCCESS ||
+                    !b[0])
+                    continue;
+                char vn[64] = {}, u[512] = {};
+                WideCharToMultiByte(CP_UTF8, 0, v, -1, vn, sizeof(vn), nullptr,
+                                    nullptr);
+                WideCharToMultiByte(CP_UTF8, 0, b, -1, u, sizeof(u), nullptr,
+                                    nullptr);
+                snprintf(buf, sizeof(buf), "[diag] bios %s=%s\n", vn, u);
+                out += buf;
+            }
+            RegCloseKey(k);
+        }
+        const wchar_t* evs[] = {L"PROCESSOR_ARCHITECTURE", L"SystemRoot",
+                                L"windir", L"TEMP"};
+        for (const wchar_t* e : evs) {
+            wchar_t b[512] = {};
+            if (!GetEnvironmentVariableW(e, b, 512) || !b[0])
+                continue;
+            char vn[64] = {}, u[640] = {};
+            WideCharToMultiByte(CP_UTF8, 0, e, -1, vn, sizeof(vn), nullptr,
+                                nullptr);
+            WideCharToMultiByte(CP_UTF8, 0, b, -1, u, sizeof(u), nullptr,
+                                nullptr);
+            snprintf(buf, sizeof(buf), "[diag] env %s=%s\n", vn, u);
+            out += buf;
+        }
+        snprintf(buf, sizeof(buf), "[diag] locale=%lu\n",
+                 (unsigned long)GetUserDefaultUILanguage());
+        out += buf;
+    }
+    // 壳扩展审计（用户 2026-10-05 规格）：还原后"桌面右键转圈/explorer 卡死"
+    // 排查用 —— 列全右键菜单处理器/图标叠加/ShellExecuteHooks 及其 DLL 是否缺失。
+    {
+        static const wchar_t* ctxKeys[] = {
+            L"*\\shellex\\ContextMenuHandlers",
+            L"AllFilesystemObjects\\shellex\\ContextMenuHandlers",
+            L"Directory\\shellex\\ContextMenuHandlers",
+            L"Directory\\Background\\shellex\\ContextMenuHandlers",
+            L"Drive\\shellex\\ContextMenuHandlers",
+            L"Folder\\shellex\\ContextMenuHandlers",
+            L"CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\shellex\\"
+            L"ContextMenuHandlers",
+        };
+        for (const wchar_t* s : ctxKeys)
+            AuditExtSubkeys(HKEY_CLASSES_ROOT, s, "ctx", out);
+        AuditExtSubkeys(HKEY_LOCAL_MACHINE,
+                        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\"
+                        L"Explorer\\ShellIconOverlayIdentifiers",
+                        "overlay", out);
+        AuditExtValues(HKEY_LOCAL_MACHINE,
+                       L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\"
+                       L"Explorer\\ShellExecuteHooks",
+                       "exec-hook", out);
+        HKEY bk = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                          L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\"
+                          L"Shell Extensions\\Blocked",
+                          0, KEY_READ, &bk) == ERROR_SUCCESS) {
+            for (DWORD i = 0;; ++i) {
+                wchar_t vn[128] = {};
+                DWORD nl = 127;
+                BYTE data[512] = {};
+                DWORD dl = sizeof(data) - 2, t = 0;
+                if (RegEnumValueW(bk, i, vn, &nl, nullptr, &t, data, &dl) !=
+                    ERROR_SUCCESS)
+                    break;
+                char n1[256] = {}, d1[512] = {};
+                WideCharToMultiByte(CP_UTF8, 0, vn, -1, n1, sizeof(n1), nullptr,
+                                    nullptr);
+                WideCharToMultiByte(CP_UTF8, 0,
+                                    reinterpret_cast<const wchar_t*>(data), -1,
+                                    d1, sizeof(d1), nullptr, nullptr);
+                snprintf(buf, sizeof(buf), "[diag] shellext blocked %s = %s\n",
+                         n1, d1);
+                out += buf;
+            }
+            RegCloseKey(bk);
+        }
+    }
+    // 悬空引用（PIT-132）：注册表引用指向"备份排除的易失目录"（Temp 等）且
+    // 文件缺失 —— 还原后必然损坏（实测：豆包便携版把右键扩展注册在 Temp →
+    // 每次右键卡死）；备份会并入修复包、目标系统首启自动清理。
+    {
+        std::vector<refscan::DanglingRef> refs =
+            refscan::ScanDanglingRefs(true);
+        int miss = 0;
+        for (auto& r : refs)
+            if (r.missingNow) miss++;
+        out += "[diag] volatile-ref: " + std::to_string(refs.size()) +
+               " (missing now=" + std::to_string(miss) + "; at-risk=" +
+               std::to_string((int)refs.size() - miss) +
+               "; first-boot auto-clean)\n";
+        for (size_t i = 0; i < refs.size() && i < 20; ++i) {
+            char d1[2048] = {};
+            WideCharToMultiByte(CP_UTF8, 0, refs[i].display.c_str(), -1, d1,
+                                sizeof(d1), nullptr, nullptr);
+            out += std::string("[diag] volatile-ref: ") + d1 + "\n";
+        }
+    }
+    // 磁盘健康（PIT-086）：SMART 能读时打印关键属性；读不到（NVMe/RAID/USB 桥）明确写
+    // unavailable（不是错误，是能力边界）。CAUTION = 我们判定"建议先换盘"。
+    std::vector<DiskInfo> dsCache;
+    for (const auto& d : UseDisks(disks, dsCache)) {
+        seedrecover::DiskHealth h = seedrecover::QueryDiskHealth(d.index);
+        char nm[MAX_PATH] = {};
+        WideCharToMultiByte(CP_UTF8, 0, d.model.c_str(), -1, nm, sizeof(nm),
+                            nullptr, nullptr);
+        if (!h.smartKnown)
+            snprintf(buf, sizeof(buf),
+                     "[diag] disk%u health=%s smart=unavailable\n", d.index, nm);
+        else if (h.isNvme)
+            snprintf(buf, sizeof(buf),
+                     "[diag] disk%u health=%s smart=nvme%s crit=0x%02x media=%lu "
+                     "errlog=%lu used=%d%% temp=%dC\n",
+                     d.index, nm, h.caution ? " **CAUTION**" : "",
+                     h.criticalWarning, (unsigned long)h.mediaErrors,
+                     (unsigned long)h.errorLogCount, h.usedPercent, h.tempC);
+        else
+            snprintf(buf, sizeof(buf),
+                     "[diag] disk%u health=%s smart=ata%s%s st=%s srcl=0x%02x "
+                     "srch=0x%02x realloc=%lu pending=%lu uncorrect=%lu\n",
+                     d.index, nm, h.failing ? " FAILING" : "",
+                     h.caution ? " **CAUTION**" : "",
+                     h.failingKnown ? (h.failing ? "over" : "ok") : "unk",
+                     h.srCl, h.srCh,
+                     (unsigned long)h.reallocatedSectors,
+                     (unsigned long)h.pendingSectors,
+                     (unsigned long)h.uncorrectableSectors);
+        out += buf;
+    }
+    return rc;
+}
+
+void DiskListText(std::string& out, const std::vector<DiskInfo>* disks) {
+    std::vector<DiskInfo> dsCache;
+    const auto& disksRef = UseDisks(disks, dsCache);
+    char buf[720];
+    for (const auto& d : disksRef) {
+        snprintf(buf, sizeof(buf), "Disk %u  %s  %.0fGB  %s%s\r\n", d.index,
+                 ToUtf8(d.model.empty() ? std::wstring(L"?") : d.model).c_str(),
+                 d.sizeBytes / kGiB, seedrecover::StyleName(d.style),
+                 d.isRemovable ? "  [Removable]" : "");
+        out += buf;
+        for (const auto& p : d.parts) {
+            snprintf(buf, sizeof(buf),
+                     "  Part %u  %s  %s  %.0fGB free %.0fGB%s%s%s\r\n",
+                     p.partNumber,
+                     ToUtf8(p.letter.empty() ? std::wstring(L"-") : p.letter)
+                         .c_str(),
+                     ToUtf8(p.fs.empty() ? std::wstring(L"?") : p.fs).c_str(),
+                     p.sizeBytes / kGiB, p.freeBytes / kGiB,
+                     p.isSystem ? "  [System]" : "",
+                     p.isEsp ? "  [ESP]" : "",
+                     p.isRecovery ? "  [Recovery]" : "");
+            out += buf;
+        }
+    }
+}
+
+void WriteDiagFiles(const std::wstring& logsDir,
+                    const std::vector<DiskInfo>* disks) {
+    CreateDirectoryW(logsDir.c_str(), nullptr);
+    // 磁盘表**只枚举一次**，diag 与 list 共用（否则两个文件各枚举一遍；
+    // 慢盘上就是双倍耗时 —— 问题 2 的分阶段耗时日志会把这段打出来）。
+    std::vector<DiskInfo> dsCache;
+    const auto& ds = UseDisks(disks, dsCache);
+    std::string diag;
+    DiagReportText(diag, &ds);
+    if (!WriteUtf8File(logsDir + L"\\diag.txt", diag))
+        LogWarn("auto diag.txt write failed");
+    std::string list;
+    DiskListText(list, &ds);
+    if (!WriteUtf8File(logsDir + L"\\list.txt", list))
+        LogWarn("auto list.txt write failed");
+    // 用户 2026-10-04 规格 1：盘/分区表**同时进主日志**（LOG 里就能看到本机
+    // 检测到的所有驱动器与分区），排错不用再翻 list.txt。
+    {
+        size_t p = 0;
+        while (p < list.size()) {
+            size_t e = list.find("\r\n", p);
+            std::string line = (e == std::string::npos)
+                                   ? list.substr(p)
+                                   : list.substr(p, e - p);
+            p = (e == std::string::npos) ? list.size() : e + 2;
+            if (!line.empty())
+                LogFileInfo("inventory: " + line);
+        }
+    }
+}
+
+// 救援层失败回执（黑匣子）：见 selfdiag.h。回执由救援层写到每个分区根的
+// SeedRecover-status.txt，启动时已随 CollectDeployArtifacts 收进 logs\collected。
+RescueNotice CheckLastRescueFailure() {
+    RescueNotice out;
+    std::wstring base = LogBaseDir() + L"\\logs";
+    std::vector<std::wstring> files;
+    FindStatusFiles(base + L"\\collected", 4, files);
+    // 日志根直下的回执（救援层"成功"会把 SeedRecover-status.txt 写进软件目录
+    // 的 logs\ —— BIOS 机器没有 ESP，这是成功唯一的回执落点）。
+    FindStatusFiles(base, 1, files);
+    std::string bestTime, bestStep, bestBuild;  // 最新一条 FAILED 回执
+    std::string lastAnyTime;                    // 最新一条回执（OK/FAILED 都算）
+    for (const auto& f : files) {
+        std::string t;
+        if (!ReadSmallFile(f, t))
+            continue;
+        std::string tm = StatusField(t, "time");
+        if (lastAnyTime.empty() || tm > lastAnyTime)
+            lastAnyTime = tm;
+        // H2（1.0）：OK_BOOT_UNFIXED = 系统已还原但 bootfix/ESP 失败，必须降级上报，
+        // 不能因为"盘还原成功"就当作完全成功。
+        const std::string result = StatusField(t, "result");
+        if (result != "FAILED" && result != "OK_BOOT_UNFIXED")
+            continue;
+        // 同一回执出现在多个分区且内容一致；取时间最大的一次
+        if (bestTime.empty() || tm > bestTime) {
+            bestTime = tm;
+            bestStep = result == "OK_BOOT_UNFIXED" ? "boot-unfixed"
+                                                   : StatusField(t, "step");
+            bestBuild = StatusField(t, "build");
+        }
+    }
+    // 待执行标记（只有"暂存+重启"路径写；菜单安装不写）。判定抽成纯函数
+    //（common/rescue_decision.h，单测覆盖）：标记比所有回执新（或压根没回执）
+    // → 救援层**从未执行**（引导失败/断电/被跳过），同样必须提示（2026-10-05 补洞）。
+    std::wstring pendFile = base + L"\\pending-restore.txt";
+    std::string pend;
+    bool pendExists = ReadSmallFile(pendFile, pend);
+    RescueRunTimes times;
+    times.latestStatusTime = lastAnyTime;
+    times.latestFailedTime = bestTime;
+    if (pendExists && !ReadUniqueStagedValue(pend, "time", times.pendingTime))
+        times.pendingTime.clear();  // malformed/duplicated evidence is not completion
+    RescueReport rep = DecideRescueReport(times);
+    if (rep == RescueReport::TaskNotExecuted) {
+        // Not executed also means the user deliberately staged without rebooting.
+        // Inspect evidence, but never consume pending or delete contracts/boot
+        // entries merely because a read failed or another app instance was opened.
+        std::string stDetail;
+        const StagedTaskState st = CheckStagedTaskState(&stDetail);
+        PendingBootAge bootAge = PendingBootAge::Unknown;
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (GetFileAttributesExW(pendFile.c_str(), GetFileExInfoStandard, &fad)) {
+            FILETIME now{};
+            GetSystemTimeAsFileTime(&now);
+            auto ticks = [](const FILETIME& ft) -> std::uint64_t {
+                return (static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) |
+                       ft.dwLowDateTime;
+            };
+            bootAge = ClassifyPendingBootAge(ticks(fad.ftLastWriteTime),
+                                            ticks(now), GetTickCount64());
+        }
+        if (st == StagedTaskState::Ok && bootAge == PendingBootAge::ThisBoot) {
+            LogInfo("pending restore is ready and was staged this boot; kept awaiting reboot");
+            return out;
+        }
+        if (st == StagedTaskState::None) {
+            // 契约明确不存在 → 标记是上一代残留（典型：返回旧系统后）。这里只“不再
+            // 告警”，**绝不删标记**：PE 里盘符映射可能与写入时不同，删掉就等于毁掉
+            // 真任务的发现文件（PIT-299）。重复提示由 .pending-restore-notice 去重。
+            LogInfo("stale pending marker (no task, marker kept): " + stDetail);
+            return out;
+        }
+        // Acknowledgement is separate from the live task.  A new task, or a
+        // changed verification result, gets a fresh notice; repeated launches do
+        // not keep interrupting the user with the same warning.
+        const std::string noticeKey = pend + "\nstate=" +
+            std::to_string(static_cast<int>(st)) + "\ndetail=" + stDetail + "\n";
+        const std::wstring ackPath = base + L"\\.pending-restore-notice";
+        std::string acknowledged;
+        if (ReadSmallFile(ackPath, acknowledged) && acknowledged == noticeKey)
+            return out;
+        std::string writeDetail;
+        if (!WriteStagedTextFile(ackPath, noticeKey, writeDetail))
+            LogWarn("pending notice acknowledgement not saved: " + writeDetail);
+
+        out.retryable = false;  // do not silently replace a pending restore/returnold
+        out.step = "pending";
+        if (st == StagedTaskState::Ok) {
+            out.msg = Tr(L"检测到尚未执行的还原任务，任务和启动项已保留。\n");
+            out.msg += Tr(L"时间 ") + Utf8ToW(times.pendingTime) + Tr(L"，目标 ") +
+                       Utf8ToW(StatusField(pend, "target")) + L"\n";
+            out.msg += Tr(L"暂存数据通过自检；确认仍要执行时可重启。若已经重启过却没有执行，请先查看日志或联系技术支持。");
+        } else {
+            out.msg = Tr(L"暂时无法确认待执行任务可以安全运行：\n");
+            out.msg += Utf8ToW(stDetail) + L"\n";
+            out.msg += Tr(L"任务、暂存数据和启动项均已保留，未自动删除。请先查看日志并确认原因，再重新暂存或取消任务。");
+        }
+        LogWarn("pending restore retained (no automatic cleanup): " + stDetail);
+        return out;
+    }
+    if (pendExists && !times.pendingTime.empty() && !lastAnyTime.empty() &&
+        lastAnyTime >= times.pendingTime)
+        DeleteFileW(pendFile.c_str());  // 救援层跑过（有更新回执）：标记完成使命
+    if (rep != RescueReport::RestoreFailed)
+        return out;
+    // 去重：同一回执只提示一次；再次失败/换版本会换 key → 再提示
+    std::string key = bestTime + "|" + bestBuild + "|" + bestStep;
+    std::wstring marker = base + L"\\.last-rescue-status";
+    std::string old;
+    if (ReadSmallFile(marker, old)) {
+        while (!old.empty() && (old.back() == '\n' || old.back() == '\r' ||
+                                old.back() == ' '))
+            old.pop_back();
+        if (old == key)
+            return out;
+    }
+    WriteUtf8File(marker, key);
+    out.step = bestStep;
+    if (bestStep == "boot-unfixed") {
+        // 降级：系统文件已换入，但引导修复不完整。重跑整个还原不安全（目标已动），
+        // 只提示先修复引导；这不是"还原成功"。
+        out.retryable = false;
+        out.msg = Tr(L"上次系统还原**只完成了一部分**：文件已还原，"
+                     L"但引导修复未成功。\n");
+        out.msg += Tr(L"时间 ") + Utf8ToW(bestTime) + Tr(L"，版本 ") +
+                   Utf8ToW(bestBuild) + L"\n";
+        out.msg += Tr(L"新系统可能无法启动。请先用「修复引导」重试，"
+                      L"或把 logs\\collected 发给技术支持。");
+        LogWarn("rescue receipt OK_BOOT_UNFIXED: time=" + bestTime +
+                " build=" + bestBuild);
+        return out;
+    }
+    // A/B 类（未动目标 / 引导未验证）→ 可一键重试；C 类只给日志路径（PIT-148）。
+    out.retryable = RescueStepRetryable(bestStep);
+    out.msg = Tr(L"上次系统任务未成功（") + StatusStepText(bestStep) + Tr(L"）\n");
+    out.msg += Tr(L"时间 ") + Utf8ToW(bestTime) + Tr(L"，版本 ") +
+               Utf8ToW(bestBuild) + L"\n";
+    if (bestStep == "task-unreadable") {
+        // A 类：见过任务文件但一份都没读进内存盘，脚本没跑、目标盘未改动。
+        // 一键重试会按 restore-task.conf 重新暂存并重启（普通重启不会自动重跑），
+        // 所以放进可重试名单；文案只说明现状和下一步，不改还原流程。
+        out.msg += Tr(L"任务没有开始，目标盘没有被改动；重启后重新执行原任务即可。");
+    } else if (out.retryable) {
+        out.msg += Tr(L"可点「一键重试」重新执行原任务；或打开日志排查。");
+    } else {
+        if (bestStep == "reparse-unsettable" || bestStep == "efs-encrypted") {
+            // 扫描在 mkntfs 之前就拒绝，目标分区未动；下一跳是 A 引擎。
+            out.msg += Tr(L"目标分区没有被改动；可改用「解压并安装」重新做一次。");
+            out.msg += L"\n";
+        }
+        out.msg += Tr(L"日志已收集到 logs\\collected，请把它发给技术支持。");
+    }
+    LogWarn("rescue failure receipt: step=" + bestStep + " time=" + bestTime +
+            " build=" + bestBuild +
+            (out.retryable ? " retryable" : " not-retryable"));
+    return out;
+}
+
+}  // namespace seedrecover

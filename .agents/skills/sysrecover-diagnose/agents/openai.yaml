@@ -1,0 +1,4 @@
+interface:
+  display_name: "还原故障诊断"
+  short_description: "定位还原、残留清理与启动故障，保留证据并建立最小复现路径"
+  default_prompt: "使用 $sysrecover-diagnose 诊断这个问题，先保留现场，不擅自修改系统。"

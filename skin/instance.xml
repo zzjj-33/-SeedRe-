@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="540,202" caption="0,0,0,54" roundcorner="18,18" mininfo="540,202">
+  <Font id="1" name="Microsoft YaHei UI" size="14" />
+  <VerticalLayout bkcolor="#FF9BAABC" inset="1,1,1,1">
+    <VerticalLayout name="Panel" bkcolor="#FFFFFFFF" inset="1,1,1,1">
+      <VerticalLayout name="Content">
+        <Control name="TopBarBg" float="true" pos="0,0,536,54" bkcolor="#FFFFFFFF" mouse="false" />
+        <Control name="ButtonArea" float="true" pos="0,130,536,198" bkcolor="#FFF3F6FA" mouse="false" />
+        <SkinLabel name="DlgTitle" float="true" pos="24,14,475,48" text="芥子还原已在运行" fontsize="20" bold="true" color="#FF152237" />
+        <WinBtn name="DlgClose" float="true" pos="486,4,528,40" glyph="close" />
+        <SkinLabel name="DlgMsg" float="true" pos="24,65,512,103" text="一次只能打开一个窗口。你想使用哪一个？" fontsize="14" color="#FF42546B" />
+        <SkinButton name="BtnPrev" float="true" pos="22,142,198,180" text="回到原窗口" fontsize="14" role="primary" />
+        <SkinButton name="BtnCur" float="true" pos="208,142,384,180" text="改用新窗口" fontsize="14" tooltip="关闭之前打开的窗口。原窗口正在执行任务时不可切换。" />
+        <SkinButton name="BtnQuit" float="true" pos="394,142,512,180" text="取消" fontsize="14" />
+      </VerticalLayout>
+    </VerticalLayout>
+  </VerticalLayout>
+</Window>

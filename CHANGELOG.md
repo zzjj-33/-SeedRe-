@@ -1,7 +1,1302 @@
 # 更新日志
 
+## 1.0.1.82 · 2026-12-21 · 本地非官方向导版
+
+- 以 v1.0.1.81 发布源码为基线，Windows 和 PE 图形前端改为三项任务、分步选择、核对、执行进度和结果。提供工具箱、使用帮助和独立演示程序。
+- 默认收起专业选项。明确来源分区与写入分区，核对显示镜像、版本、分区、保存位置及生效设置。切换任务清除确认和无人值守状态。长确认内容可滚动，覆盖同名文件和初始化空盘需确认。
+- 更新中英文界面、动态 DPI、键盘焦点和取消处理。检查镜像与添加开机入口使用独立流程。保留系统文件选择器和动态菜单。官方更新会替换向导版。
+- 补回 Duilib 构建规则，新增本地 PowerShell 构建入口、只用示例数据的演示、生产界面测试和分发资源检查。打包和解包命令不再走启动日志路径探测。
+- 未修改分区、WIM、启动引擎或 Linux 救援脚本的业务实现。救援包刷新内部版本标识与配套助手。未做实机安装或重启验证。详见 [WIZARD.md](WIZARD.md)。
+
+---
+
 > 版本号唯一来源是 `src/common/version.h`；发布时 `version.h` / git tag / `dist/version.json` 三处同源。
 > 命名规则见 `docs/37-版本命名规范.md`（测试版 `1.0 beta.N` / RC `1.0 RCN` / 内部四段继续递增）。
+
+## 1.0.1.81 32 位 Win7 + GPT 还原提示与顶图圆角修复（2026-12-11）
+
+- 新增 32 位 Windows 7 镜像还原到 GPT 磁盘的提示：WIM XML
+  `<WINDOWS><ARCH>/<VERSION>` 优先；自产备份无该元数据时，仅在目标为 GPT
+  且镜像不是 `.zje` 时由预检 worker 读 ntoskrnl/winload 兜底。弹窗默认
+  「取消」，可显式选「仍然继续还原」，只提示不阻断；静默模式只记日志。
+  「安装到启动」同样提示。加密 `.zje` 暂不识别。
+- 替换主界面顶图 `skin/top-fixed-200.png` 为用户修正版（1500×128，圆角
+  透明），去掉左上近黑/右上近白角点；100% 图未改。
+- 新文案走 `Tr`，英文只改 `tools/i18n-en.py` 再生成 `.lang`；新增 3 个词条。
+- 验证：`make check` 324 用例 / 3209 断言 / 0 失败；`check-docs`、
+  `check-i18n` 1391 键、`check-widths` 0 WARN、`test_main_skin` 通过；
+  `portable` 的 GUI/CLI 两轮 smoke-portable、smoke-bootstrap-safety、
+  check-dist、check-icons 全 PASS。
+- 产品：`D:\芥子还原1.0.1.81.exe` 47,111,709 B，SHA256
+  `29604C798597A43D1ACA332C68D47AF9F5C444C973B18283126ABD6C625AF166`；
+  CLI 46,870,045 B，SHA256
+  `C9DAFB7826C57E4B0C19ECD0E61B7A444740BDCB5C4507510AA22EF67AF92C60`。
+- 交付包：`D:\SeedRe-release-1.0.1.81-20261211-115817\`；源码包
+  `SeedRe-1.0.1.81-source.zip` 在本文档定稿后重新生成，大小/摘要以该目录
+  `SHA256SUMS.txt` 为准。1.0.1.76–1.0.1.80 交接包都不再上传。
+- 未验：真实 32 位 Win7 镜像 + GPT 的实机/VM 弹窗点击；真实 200% DPI
+  窗口截图；厂商 WIM/ESD XML 无独立夹具；加密 `.zje` 不识别；GitHub
+  自动更新的真实下载/断点/重启替换仍未验。
+
+## 1.0.1.80 单文件首次启动按需物化（2026-12-11）
+
+- 单文件首启只解压核心文件与当前架构：x64 机器解 `x64\`，x86 机器解根目录
+  `*_x86.exe` 与根 UCRT；救援内核/initramfs、`bootfiles\`、另一架构程序和根
+  运行库改为真正用到时再从原始单文件解出。容器格式 ZJF1–4 不变，旧包继续可用。
+- 救援资产（`bootfiles`）、打包成单文件/解压到文件夹、keepOld 部署前调用
+  `Materialize` 物化全部条目，产出仍含双架构和救援载荷；源文件被自动更新替换时
+  返回 `source-changed`，不混版本。
+- 暖启动补充“载荷哈希命中”快速路径：包身份变化但 payload 与 `.zj-ready` 首行
+  一致时按大小/时间快速核对；`.zj-aux` 记录已物化文件，避免重写正在运行的 x64
+  文件。
+- 启动日志新增 `portable first-frame: N ms since container start`，并在
+  `ZJ_PORTABLE_CACHE` 追加 `extract/verify/ready/publish` 等阶段毫秒。
+- 实测本机 x64：CLI 单文件首启 1017ms（1.0.1.79 同机为 3244ms），二次启动
+  83/80ms；GUI 单文件首帧日志 1203ms（prepare 969ms，extract 594ms，首启
+  47 条目 / 15.5MB，无 `bootfiles`/根 x86）；执行 `unpack-self` 后 86 条目与
+  救援载荷全部就位。
+- 验证：`make check` 323 用例 / 3198 断言 / 0 失败；`check-docs`、
+  `check-i18n` 1388 键、`check-widths` 0 WARN；`portable` 的 smoke-portable、
+  smoke-bootstrap-safety、check-dist、check-icons 全 PASS。
+- 产品：`D:\芥子还原1.0.1.80.exe` 47,107,559 B，SHA256
+  `B649921F4031DEDDDFC82B2CD9707A2BD5222F617B521F165F249070F985B0E9`；
+  CLI 46,865,895 B，SHA256
+  `618791B98AE828C533ECB31389166586A59B47302C7C6C761235D22082EC4C7B`。
+- 交付包：`D:\SeedRe-release-1.0.1.80-20261211-101055\`；源码包
+  `SeedRe-1.0.1.80-source.zip` 42,152,485 B，SHA256
+  `91DFD69B0A1FE44F8B28FE671FBF3D3944B1DF2ECAF769A66D6B5D9770917753`
+  （在本条之后重新生成，包内不含最终摘要行，以目录清单为准）。
+  1.0.1.76/1.0.1.77/1.0.1.78/1.0.1.79 交接包都不再上传（1.0.1.79 由本版取代）。
+- 未验：真实 GUI 双击的首帧/窗口出现耗时（本轮测的是 CLI 容器到子进程返回）、
+  Win7 实机首启耗时，以及 GitHub 自动更新的真实下载/断点/重启替换。
+
+## 1.0.1.79 备份/恢复页签居中、加粗与字距（2026-12-10）
+
+- 用户定稿参考 `界面设计\备份和恢复居中.png`：两枚页签文字加粗，字间距
+  增加 4 设计像素；图标与文字作为一个整体在页签内水平居中。
+- 保持「备份 / 恢复」顺序与默认恢复页；产品名「芥子还原」、Windows
+  「系统还原/还原点」保留。
+- 1.0.1.78 未发布，由本版取代；消息 ID、冷备重解析点排除与安装到启动保护
+  一并包含。
+- 验证：`make check` 322 用例 / 3179 断言 / 0 失败；`check-docs`、`check-i18n`
+  1388 键、`check-widths` 0 WARN、`test_main_skin` 12 项通过；
+  `portable` 的 smoke-portable、smoke-bootstrap-safety、check-dist、check-icons
+  全 PASS。实际 874×556 PrintWindow 截图见
+  `temp/evidence/ui-tabs-1.0.1.79.png`。
+- 产品：`D:\芥子还原1.0.1.79.exe` 47,047,976 B，SHA256
+  `E49EBE0534B82F022A91172B8F80FFA6C84670C7CAC4FA11035B6D1C623D13EA`；
+  CLI 46,806,312 B，SHA256
+  `4FF3780053242A84E5AC7C54599CB643060ABCE6951061BBA368B1A572556168`。
+- 交付包：`D:\SeedRe-release-1.0.1.79-20261210-213126\`；源码
+  `SeedRe-1.0.1.79-source.zip` 42,144,985 B，SHA256
+  `DB403A10A6B1B4FDB530F03D5A4D668DC28F87E2528D54935F00320C7D4B2C53`。
+- GitHub 交接包：`D:\SeedRe-GitHub-Release-1.0.1.79.zip` 132,453,031 B，SHA256
+  `379BA558FD4058C38D163E926D06E54F4B08E086BA4228432D73FA01AD5AAD9C`；
+  1.0.1.76/1.0.1.77/1.0.1.78 交接包都不要上传。
+
+## 1.0.1.78 冷备重解析点排除与安装到启动保护（2026-12-10）
+
+- 用户反馈 1.0.1.76「安装启动还原菜单」失败：A 引擎解压 rc=58，失败文件为
+  `C:\~new\Windows\servicing\Sessions\Sessions.back.xml`。该冷备镜像由救援层
+  块采集，旧冷备排除表未含此 Windows 服务会话备份文件；Windows 写回该重解析点
+  返回 `STATUS_INVALID_PARAMETER`。
+- 冷备脚本和热备 `DefaultExclusionConfig` 同时加入
+  `\Windows\servicing\Sessions\Sessions.back.xml`；新增单测和冷备脚本契约测试。
+- 「安装到启动」的「解压并安装」也先做只读扫描：linux-only 镜像改用救援层
+  扫描后安装，避免 Windows 解压路径写不了的重解析点；A 引擎 rc=58 给出
+  「改用扫描后安装/重新备份」的可操作提示。
+- 1.0.1.77 的消息 ID 冲突与页签「备份 / 恢复」修复一并包含；1.0.1.77 未发布，
+  由 1.0.1.78 取代。
+- 验证：`make check` 322 用例 / 3179 断言 / 0 失败；`check-docs`、`check-i18n`
+  1388 键、`check-widths` 0 WARN、`test_cold_backup_script`、`test_main_skin` 通过；
+  `portable` 的 smoke-portable、smoke-bootstrap-safety、check-dist、check-icons 全 PASS。
+- 产品：`D:\芥子还原1.0.1.78.exe` 47,047,317 B，SHA256
+  `D21DC12154A44B1CD078244D83A030F2B015A49137E61283F8979402A3A90427`；
+  CLI 46,805,653 B，SHA256
+  `4A24BABA28555E30F148F2B0D6342BAF5E6ED0869904F1F6074256739B358B68`。
+- 交付包：`D:\SeedRe-release-1.0.1.78-20261210-190833\`；源码
+  `SeedRe-1.0.1.78-source.zip` 42,134,728 B，SHA256
+  `0EE1C9A88D8753038FA09D292409A9FE1A6B872666E3D3E3EC7CCE6AC289FD44`。
+- GitHub 交接包：`D:\SeedRe-GitHub-Release-1.0.1.78.zip` 132,440,847 B，SHA256
+  `4D6BD88D8FA8CB0B686CABABBE45EFA15E07DDCB61B9EB0A11A4395F8F856130`；
+  1.0.1.76 和未发布的 1.0.1.77 交接包都不要上传。
+
+## 1.0.1.77 启动菜单完成消息与页签文案（2026-12-10）
+
+- 修复 1.0.1.76 的 `WM_APP+33` 消息冲突：自动更新通知与“整理启动菜单”完成消息
+  使用同一 ID，整理完成后进度条一直滚动、无法结束；更新通知改用独立 ID，并加
+  静态断言防止再次复用。
+- 主界面页签改为「备份 / 恢复」，默认仍进入恢复页；中文界面动作词显示为
+  「恢复」；产品名「芥子还原」、Windows「系统还原/还原点」保留原词。
+- 源码/文档：AGENTS §17.3、ui-design §20、随包 README 同步。
+- 验证：`make check` 322 用例 / 3178 断言 / 0 失败；`check-docs`、
+  `check-i18n` 1386 键、`check-widths` 0 WARN、`test_main_skin` 12 项通过；
+  `portable` 的 smoke-portable、smoke-bootstrap-safety、check-dist、check-icons
+  全 PASS。
+- 产品：`D:\芥子还原1.0.1.77.exe` 47,045,794 B，SHA256
+  `ABD31953A194DA2AF339CAE1DA6B03516D330B50AD4FCEDCBDA326D9420F1DBC`；
+  CLI `dist\SeedRecover-Portable-CLI.exe` 46,804,130 B，SHA256
+  `962DB376E5F9869E7B378EFEC9BD522CF939D0D915CFF76574188F4FAE2C652B`。
+- 交付包：`D:\SeedRe-release-1.0.1.77-20261210-172550\`，源码
+  `SeedRe-1.0.1.77-source.zip` 42,124,558 B，SHA256
+  `2064970B6ACD4FEDECA68E307B698EF8C9CD82015BAA26D25618708525FC86C3`。
+- GitHub 交接包：`D:\SeedRe-GitHub-Release-1.0.1.77.zip` 132,427,384 B，SHA256
+  `576F978BBA23DA5C7A94AD6D870D2C365D68DD9612FDE0C7C811A0308B067F77`；
+  1.0.1.76 交接包不再上传。
+
+## 1.0.1.76 对接 zzjj-33/-SeedRe- 与源码交付包（2026-12-10）
+
+- 自动更新默认仓库改为 `zzjj-33/-SeedRe-`；README/SECURITY 当前发布链接同步。
+- 新增 `tools/package-source.py`：每次 `make portable` 成功后生成
+  `D:\SeedRe-release-<版本>-<时间>\`，内含源码 zip、两个单文件成品、`latest.json`、
+  `SHA256SUMS.txt` 与 GitHub 上传说明。
+- 源码包默认排除 temp/build/dist、用户反馈、界面设计、客户故障专题、旧交接文档和
+  本机工具脚本；对已知客户用户名/现场标识做脱敏。
+- 修复：1.0.1.75 同号包已存在且仓库地址变更，本轮按不同字节递增为 1.0.1.76。
+- 产品：`D:\芥子还原1.0.1.76.exe` 47,023,842 B，SHA256
+  `F07C7914C85DA11A7DD62562E1BC2AAFF37E8FAE74E4861227511438D2A2131A`；
+  CLI `dist\SeedRecover-Portable-CLI.exe` 46,782,178 B，SHA256
+  `1F9AE15B41413B27E23232F75D5C89505E5E839E94C5103561150A187AA5FD7C`。
+- 交付包：`D:\SeedRe-release-1.0.1.76-20261210-082625\`，内含源码 zip、
+  两个单文件、`latest.json`、`SHA256SUMS.txt` 与上传说明。
+- 验证：`make check` 0 失败；`portable` smoke/check-dist/check-icons PASS。
+
+## 1.0.1.75 自动升级菜单与门禁收尾（2026-12-10）
+
+- “更多功能”增加“检查更新…”入口；自动检查失败只记日志，手动检查显示具体错误。
+- 更新 helper 加入包内；`check-icons` 允许无图标 helper；`docs/50` 登记。
+- 1.0.1.74 的同号包已存在，本轮按不同字节递增为 1.0.1.75，不覆盖旧包。
+- 验证：`make check` 321 用例 / 3172 断言 / 0 失败；`portable` 的 smoke-portable、
+  smoke-bootstrap-safety、check-dist、check-icons 全 PASS；`check-i18n` 1387 键通过。
+- 产品：`D:\芥子还原1.0.1.75.exe` 47,023,817 B，SHA256
+  `09A51E593AE0538907031126AC6ED0312FFE24D184AE38836C371831FF26175A`；
+  `dist\SeedRecover-Portable-CLI.exe` 46,782,153 B，SHA256
+  `6DB7B9E8C779A6ECA84A195563AC37BCF96F16A95B801C58857F962501B74105`。
+- 更新资产：`dist\SeedRecoverUpdater.exe` 320,512 B；`dist\latest.json` 已生成，
+  但真实 GitHub Release 的发布/断点/替换尚未实测（默认仓库地址仍为占位，
+  发布前必须改成实际仓库）。
+
+## 1.0.1.74 单文件自动升级（2026-12-10）
+
+- 新增单文件自动升级：首帧后后台检查 GitHub `latest.json`，手动“更多功能 → 检查更新”。
+- 支持断点续传、SHA256/版本校验、暂停/取消；下载完成后提示，用户确认后写 RunOnce，
+  下次登录由 `SeedRecoverUpdater.exe` 原地替换当前单文件，旧文件保留 `.old-<版本>` 供回滚。
+- 仅支持本地固定盘、可写目录、单文件版；U 盘/网络盘/只读目录/文件夹版明确拒绝。
+- 不自动重启、不打断备份/还原；PE/救援层不检查更新。
+- 新增 `tools/update-manifest.py` 生成 Release 资产 `latest.json`；新增 `docs/50`。
+- 新增 `tests/test_update.cpp`（版本比较、manifest 校验/拒绝非法字段）。
+
+## 1.0.1.73 热备首错取证与共享服务收尾（2026-12-09）
+
+- 热备失败不再重启系统共享的卷影复制服务；请求忙或清理不明确时停止回退。
+- 「打包日志」自动带上热备首错、请求参数、服务状态和对应时间窗的事件细节。
+  不用手动查 Windows 事件。天风原机 `0x8004230F` 尚无等价复现。
+
+## 1.0.1.72 顶图内容元素 1:1 修正（2026-12-09，内部 `1.0.1.72`）
+- 用户重新处理了顶部拉伸图；新增 `skin/top-fixed-100.png`（874×79）和
+  `skin/top-fixed-200.png`（1500×128），`CTopArtUI` 按 1:1 绘制到装饰条
+  顶部（128 设计），书法/朱印不再纵向拉伸；旧 `top-100/top-200` 仅作缺图兜底。
+- 验证：真实 GUI 截屏 874×556，书法/朱印恢复原始比例
+  （`temp/evidence/ui-titlebar-fixedtop-1.0.1.72.png`；交付单文件外层
+  `temp/evidence/ui-titlebar-1.0.1.72-outer.png`）；`test_main_skin.py`
+  12 项通过，新增 fixed 资产尺寸与“1:1 不拉伸”源码断言。
+- 交付：`D:\芥子还原1.0.1.72.exe` 46,755,690 B，SHA256
+  `4ED7AF18D5B5D3CC9975D5F5B1F70751B5AC55B5AA17912A0D980419C3FBE10F`；
+  `dist\SeedRecover-Portable-CLI.exe` 46,514,026 B，SHA256
+  `48B28E354256D44E6BC867BC2353BB720B3B0242BA6FC96802A57276DA177646`。
+  `portable` 的 smoke-portable、smoke-bootstrap-safety、check-dist、
+  check-icons 全部 PASS。
+
+## 1.0.1.71 旧系统只保留一个与失败返回（2026-12-09，内部 `1.0.1.71`）
+- 旧系统只保留一个：目标已有 `~old` 时不再提供“保留以前的旧系统、丢弃当前
+  系统”的 `keep_existing`；当前系统固定作为唯一旧系统，以前的 `~old` 在暂存前
+  弹“删除以前的旧系统”二次确认，取消/ESC 不写盘。
+- Linux 救援失败菜单新增 `[4] 返回安装前系统`：优先返回旧任务的 `~discard`，
+  其次新任务/`keep_old=0` 的 `~old`，最后根 Windows；部分新树移入
+  `.zj-trash` 保留，成功后清失败任务、交还启动顺序并重启，不再只给
+  重试/重启/专家命令行循环。检测到可返回树时，120 秒无输入默认选 `[4]`；
+  只有没有退路时才默认 `[2]` 重启。
+- 正常还原/安装/修复引导会通过 `RefreshEspRescuePayload` /
+  `InstallUefiBootEntry` / `InstallBootLayer` 自动检测并替换旧救援载荷；
+  只有当前已卡在旧救援层、无法运行 Windows 程序时，才需从 PE/原系统运行新包。
+- 回归：`test_zjswap_undo.sh`、`test-menu-loop.sh`、`unit_tests.cpp`、
+  `test_recovery_guards.py`、`check-shell`/`check-i18n`/`check-docs` 通过。
+- 交付：`D:\芥子还原1.0.1.71.exe` 46,645,708 B，SHA256
+  `78D5B0046BC80B2A1B5F2096D0C16F8F58B82A3583168FE5D8D5802901E7573D`；
+  `dist\SeedRecover-Portable-CLI.exe` 46,404,044 B，SHA256
+  `50D1222D11C2FEE67C3D9809E66DBB00BDCFC3B8C7819EDE3C8E4D6DB3CB85D7`。
+  `portable` 的 smoke-portable、smoke-bootstrap-safety、check-dist、
+  check-icons 全部 PASS。
+
+## 1.0.1.70 标题栏单顶与页签位置修正（2026-12-09，内部 `1.0.1.70`）
+- 修复标题栏增高后出现“两个顶端”：顶图不再整体下移后再补第二段渐变，
+  改为把回纹以上的渐变从窗口最顶部直接拉伸到装饰条顶部（128 设计）；
+  顶边第一行用源图原行，其余用双线性，避免最上方插值发白。
+- 左上角「文件>系统 / 系统>文件」两枚页签和整段外框在 100% 下再上移 2px、
+  右移 2px（设计 -3/+4）。
+- 验证：真实 GUI 截屏 874×556，标题栏显示 `1.0.1.70`；`make check`
+  315 用例 / 3100 断言 / 0 失败；`portable` 的 smoke-portable、
+  smoke-bootstrap-safety、check-dist、check-icons 全部 PASS。
+- 交付：`D:\芥子还原1.0.1.70.exe` 46,642,874 B，SHA256
+  `C86254B29426112630907EAEC2E863FCC2BBA97BD01A2429D9E13A9DDE479883`；
+  `dist\SeedRecover-Portable-CLI.exe` 46,401,210 B，SHA256
+  `3B7B4BBB67A7BAFFF8F32ACD1590E01D6EDA4CE1FC895BA356778BD474A684B7`。
+
+## 1.0.1.69 正式版：标题栏高度与正式版本显示（2026-12-09，内部 `1.0.1.69`）
+- 用户定稿：100% 下标题栏增高 19px（设计 +31），标题栏内容贴底后上浮
+  7px（设计 11，净 +20）；装饰条、卡片、底栏和状态栏整体 +31；100% 窗口
+  874×556，200% 1500×903。
+- 顶图手写标/朱印保持原比例，顶部 20 设计单位用同色渐变补齐，避免朱印
+  被纵向拉高；版本显示改为正式内部四段 `1.0.1.69`（`SEEDRECOVER_RC=0`）。
+- 验证：`make check` 315 用例 / 3100 断言 / 0 失败；`package`/`portable`
+  的 smoke-portable、bootstrap-safety、check-dist、check-icons 全部 PASS。
+- 交付：`D:\芥子还原1.0.1.69.exe` 46,643,135 B，SHA256
+  `5813FC77108E9704C900B6C7F8195867873A8BB6D8AF56DC8B2BDFC8E876F292`；
+  `dist\SeedRecover-Portable-CLI.exe` 46,401,471 B，SHA256
+  `9CD2EF17FD75E537B128CB19250CE79D00D1F2DFA015E22E0FD93B17A80CED6E`。
+
+## 1.0 RC5 新盘还原默认项与 ZJEA 子镜像修复（2026-12-08，内部 `1.0.1.68`）
+- 修复还原到新盘后目标 BCD 的 `{default}` 仍指向源系统的问题：还原时源盘
+  在线，`partition=C:` 被当作可用默认，目标 loader 只追加到末尾；目标盘
+  独立启动即 `0xc000000e`。`BcdEnsureWindowsLoaderEntry` 增加仅还原入口
+  传入的 `preferTargetDefault`，同族标准源默认由目标接管且保持菜单顺序；
+  修复引导仍按 PIT-285 保留可用默认/顺序，PIT-308 未知默认规则不变。
+- 修复就地还原 ZJEA 修复子镜像永远提取失败：路径含 `*`/`?` 时启用
+  `WIMLIB_EXTRACT_FLAG_GLOB_PATHS`，纯字面路径仍严格校验；`extract
+  --path \*` 恢复帮助承诺的通配符语义。
+- 验证：`make check` 315 用例 / 3100 断言 / 0 失败，含 `check-shell`
+  （救援载荷按 1.0.1.68 重建）、`check-secrets`、`check-docs`、
+  `check-i18n`、`check-widths`、`check-versioninfo`；新增
+  `bcd_loader_restore_takes_over_inherited_source_default_keeping_order`
+  与 `wim_extract_probe`/`test-wim-extract.py`。Win10 热备 `hot.zjb`
+  index 2 修复后提取 rc=0；热备还原到新盘后 BIOS 独立启动 +362 s 到桌面
+  （docs/42 §96）。
+- 出包：`make package`、`make portable`、GUI/CLI 两轮 `smoke-portable`、
+  `smoke-bootstrap-safety`、`check-dist`、`check-icons` 全 PASS。
+- 产品：`D:\芥子还原1.0.1.68.exe`，46,643,350 字节，SHA256
+  `B5A6D975599DC4CF740F18CBD28BDFF4C4CF9F0F90C5ECD6DE427DFB00BAA0A0`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,401,686 字节，SHA256
+  `4C3652CAD1EB02231D6D96BB06965E7B3FD54053D6FA6D949EACB8077BF08EBF`。
+- 远程 AI 可构建包：`temp/evidence/vss-remote-ai-kit/` 已用随包
+  mingw64/mingw32/Python 在相对路径下 `build-check.cmd` 通过（315 用例 /
+  3100 断言），含 `.agents` 技能、现场日志、`START-HERE.md`/`AI-PROMPT.md`/
+  `collect-vss.ps1`；压缩包 `temp/evidence/vss-remote-ai-kit-1.0.1.68.7z`
+  （337,811,178 B，SHA256 `D29234757D6C475DF4D45648CE731A320979E8C0940F543D306FCEF53EB65486`）。
+
+## 1.0 RC5 Win7 单文件 GUI stub CLI 句柄修复（2026-12-08，内部 `1.0.1.66`）
+- 修复 Win7 x86 单文件 GUI 外壳在批处理重定向下 `SeedRecover-Portable.exe version > file`
+  返回 RC=1“句柄无效”：`portable_bootstrap.c` 启动 worker、`portable_main.cpp`
+  启动 CLI 子进程时，把 NULL/INVALID_HANDLE_VALUE 放进 `STARTF_USESTDHANDLES`。
+- 两层改为 `DuplicateHandle` 有效句柄，缺失时用可继承的 `NUL` 兜底；worker
+  仅在三者都有效时设置 `STARTF_USESTDHANDLES`，并保留 ERROR_INVALID_HANDLE
+  无句柄重试；复制句柄用后关闭。
+- 验证：`make check` 314 用例 / 3089 断言 / 0 失败；新增
+  `tests/test_portable_cli_handles.py` 源级守卫；`smoke-portable` 增加
+  `cmd /c ... version > file`；Win7 x86 老包红、1.0.1.66 成品绿
+  （RC=0、输出 1.0.1.66），成品 CLI/文件夹 GUI/小目录备份正常。
+- 出包：`package`、`portable`、GUI/CLI 两轮 smoke-portable、
+  bootstrap-safety、`check-dist`、`check-icons` 全 PASS。
+- 产品：`D:\芥子还原1.0.1.66.exe`，46,639,058 字节，SHA256
+  `6E8904AF557346F69724292842019EEB7192C927F762930DB9E14D230C994A0C`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,397,394 字节，SHA256
+  `32D50B6ACED3EF79402A5FF156E5FD81E0EDC9E1D608A9D8E5F12C89D9DF7022`。
+- 未验：Win7 x64 同路径、真实机器批处理/权限；1.0.1.66 的还原/热备整矩阵
+  未重跑（本次只改单文件句柄路径，代码未触及，严格按未跑记）。
+
+## 1.0 RC5 暖启动封签、热键进度与二级镜像搜索（2026-12-07，内部 `1.0.1.65`）
+- 单文件热启动不再每次重算 46MB 包 SHA-256 和 95 个缓存文件（约 63.7MB）：
+  新增 `.zj-seal`，只在完整校验/新缓存发布成功后写入；包身份和缓存文件
+  大小/最后写入时间全部一致才走 `reuse-quick`，首次、升级、复制/改名、
+  缓存变化、无封签或封签损坏一律回落完整校验。`libwim-15.dll` 继续只核
+  存在与大小，允许用户替换。命中方式写入 GUI 日志，便于现场区分慢点。
+- 本机隔离实测：CLI 单文件热启动 166/168/173ms（改动前 863–889ms）；
+  GUI 从双击到主窗口 335ms（首次解包 4,428ms、缓存命中 335ms）。首次
+  解包仍需约 4.4s，本轮未新增启动画面。
+- 首次设置/取消 UEFI 开机热键改为两段 `RunTask` 脉冲进度：先读固件支持/
+  常驻项/当前键，再在 worker 做占用检查和 Set/Remove；UI 线程不再同步等
+  固件变量，结果回主线程弹框，关闭窗口的取消流程不弹框。
+- 镜像搜索恢复二级：Windows 为盘根 + 两级子目录，并按 SYSTEM 蜂巢/
+  `winload.exe/.efi`/`ntoskrnl.exe` 识别系统卷，PE 下不再误扫离线 C:；
+  Linux `scan_images` 默认 `maxdepth 3`，删除 5→8 层扩大扫描，同样跳过
+  系统分区。救援层新提示使用已有字模汉字并重建 initramfs。
+- 验证：`make check` 314 用例 / 3089 断言 / 0 失败；新增缓存封签与搜索
+  深度/系统盘跳过回归；`check-i18n` 1345/1345、`check-widths` 0 WARN、
+  `check-shell`、`check-brand`、`check-docs`、`check-versioninfo` 1.0.1.65
+  全 PASS；`package`、`portable`、两轮 smoke、`check-dist`、`check-icons`
+  全 PASS。未验：Win7/慢盘/杀软下的启动比例、UEFI 真机热键写入与进度、
+  真实 PE 离线 C:、Linux 救援菜单真实按键。
+- 产品：`D:\芥子还原1.0.1.65.exe`，46,635,484 字节，SHA256
+  `51C2C8BC657EC2BB5B725A8EBAD6EC7E3E755161C11D3834C60CD3C2A5A53BEC`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,393,820 字节，SHA256
+  `E1EA11F22EC748D7BAD96E8A610FF334F285DD227B7308F461726956021982FE`。
+- 工作区快照：`temp/evidence/workspace-20261207-10165-final.zip`。
+
+## 1.0 RC5 VSS 0x8004230F 请求顺序兼容（2026-12-07，内部 `1.0.1.64`）
+- 修正错误归因：`0x8004230F` 是 `VSS_E_UNEXPECTED_PROVIDER_ERROR`，不是
+  `VSS_E_PROVIDER_VETO`（0x80042306），也不是 VSS 服务未启动。用户已把本程序
+  加入火绒信任区，且同机 Dism++/wimlib-imagex/Snapshot/Image for Windows
+  都能用 VSS，不能再把火绒当已证实根因。
+- 对照 wimlib-imagex 的请求顺序：`SetBackupState` 的
+  `bootableSystemState=TRUE`、默认 context、`GUID_NULL` provider、
+  不强制 `GatherWriterMetadata`，并执行 `PrepareForBackup`。本程序原顺序
+  的 FALSE/Microsoft provider/先 Gather/no-writers 跳过 Prepare 存在差异。
+- 1.0.1.64 修复：bootable 改 TRUE；writer/compat 执行 Prepare；新增
+  `compat (wimlib-order)` 最后回退；`vssprobe` 增加 compat 行；
+  `HresultHint` 改为中性说明，不再暗示火绒。
+- 验证：开发机 `vssprobe` 五种模式（含 compat）全部 OK，证据
+  `temp/evidence/vssprobe-20261207-1748.txt`；`make check` 312 用例 /
+  3055 断言 / 0 失败；`portable` 两轮 smoke、`check-dist`、`check-icons`、
+  `check-shell`、`check-brand`、`check-i18n` 1342/1342、`check-widths`
+  0 WARN、`check-versioninfo` 1.0.1.64、`check-docs` 全 PASS。
+  未验：Lenovo 真机 1.0.1.64 热备；若 compat 仍失败，需 ETW VSS 追踪。
+- 产品：`D:\芥子还原1.0.1.64.exe`，46,525,936 字节，SHA256
+  `763BD5247894373928AD16FBC18B94C1ABB2EB88CF0FA28CFA2D6D3CD7F795D3`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,284,272 字节，SHA256
+  `27A48E22FEF0ECAC962BA7967370440803DC57F9B1AFBECDDA713D8ECC738640`。
+
+## 1.0 RC5 不可读文件清单/跳过重试与操作日志（2026-12-07，内部 `1.0.1.63`）
+- 热备写流阶段 `rc=50` 时，不再只报一句 `Could not read data from a file`：
+  解析 wimlib 的 UTF-16 错误日志，列出具体文件（夹）；GUI 提供「取消 /
+  跳过并重试」，重试把这些路径加入排除配置，镜像不包含它们，最多 8 次。
+- 主日志记录 wimlib 原始错误行（含 status）和具体文件，便于区分共享冲突、
+  云占位、损坏；目录级错误同样按路径排除。
+- 外部命令日志增加线程 ID、开始/结束、rc、耗时、输出字节数；结合完整 VSS
+  事件和 tasklist，可还原并发顺序与失败现场。日志器本身已串行写，不需要
+  靠增加线程来防止丢行。
+- 修复 `docs/README` 指向的旧文档目录缺失（从交付前快照恢复），`check-docs`
+  重新通过。
+- 验证：`make check` 312 用例 / 3055 断言 / 0 失败；新增
+  `wimlib_error_text_extracts_unreadable_paths`；`portable` 两轮 smoke、
+  `check-dist`、`check-icons`、`check-shell`、`check-i18n` 1342/1342、
+  `check-widths` 0 WARN、`check-versioninfo` 1.0.1.63、`check-docs` PASS。
+  未验：真实不可读文件触发 GUI 清单/跳过后重试、目录级错误、共享冲突
+  Restart Manager 归因、火绒 ETW。
+- 产品：`D:\芥子还原1.0.1.63.exe`，46,526,203 字节，SHA256
+  `C7E746FFA65B5E49BDED88DA50666F59962C5C0333339DF8CF1D18362B7D4EE4`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,284,539 字节，SHA256
+  `BAF696BDC38FB61DBC5DBB02F3340188788EDE3D8E873186C80A63C7541282EE`。
+
+## 1.0 RC5 VSS 日志解码、快照探活与云目录提示（2026-12-07，内部 `1.0.1.62`）
+- 修复 VSS 诊断日志被截断：`wevtutil /f:text` 输出 UTF-16LE，旧代码按 OEM
+  解码，第一个 NUL 后内容丢失，只剩 `Event[0]` 头。新增
+  `DecodeToolOutput` 处理 UTF-16LE/BE、UTF-8 BOM 和 OEM，`vssdiag` 现在
+  能显示 VSS 事件的完整 Description 和 tasklist。
+- `vssdiag` 增加失败瞬间的进程表及 Dism++/cleanmgr/vssadmin 专项查询；
+  wimlib 捕获失败时补跑完整 VSS 诊断，便于判断快照是否被清理工具删除。
+- 热备期间每 10 秒检查 VSS 快照根；快照消失时提前中止并提示关闭 Dism++/
+  磁盘清理/还原点工具，或改用重启后备份，避免写到 100% 才报 rc=50。
+- 排除配置和 VSS 诊断临时文件从 `%TEMP%` 移到日志家；镜像临时文件仍在
+  目标盘 `<dest>.tmp`，不会被系统临时目录清理。
+- 备份开始前检测 `Users\*` 云同步目录并弹框列出不会进镜像的目录；明确
+  说明“退出 OneDrive 客户端不会自动下载仅在线文件”，用户可选择继续/取消。
+- 验证：`make check` 311 用例 / 3052 断言 / 0 失败；新增 UTF-16/UTF-8
+  解码单测；本机 `vssdiag` 已显示 Event 8225 完整中文描述；`portable`
+  两轮 smoke、`check-dist`、`check-icons`、`check-shell`、`check-i18n`
+  1335/1335、`check-widths` 0 WARN、`check-versioninfo` 1.0.1.62、
+  `check-docs` 全 PASS。未验：Dism++ 实际删除快照、真实探活中止、云目录
+  弹框点击。
+- 产品：`D:\芥子还原1.0.1.62.exe`，46,497,283 字节，SHA256
+  `F5DD52268F23D6605919B55177DE5B327AC06F7352481B0B1D2D543D359F160A`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,255,619 字节，SHA256
+  `EE0E59E596F8DFD816F28C57AA27808A5500A27933189AEA42C9F2341BADED22`。
+
+## 1.0 RC5 热备云占位与用户目录排除（2026-12-07，内部 `1.0.1.61`）
+- 修复用户目录 OneDrive 未被排除：热备只检查源根 `C:\OneDrive`，漏掉默认的
+  `C:\Users\<name>\OneDrive`；VSS 快照内云占位文件读取返回 `c000cf0c`，
+  wimlib 重试 5 次后整单 `rc=50`，HP 用户已写 1 小时 30 分才失败。
+- 现在枚举源根和 `Users\*` 下实际存在的云目录，生成
+  `\Users\<name>\OneDrive\*` 等排除项；捕获/追加同时启用云占位重解析标签过滤
+  （`IO_REPARSE_TAG_CLOUD` 及变体、`IO_REPARSE_TAG_FILE_PLACEHOLDER`），
+  但保留 WOF/WIMBoot（`0x80000017`），避免误排 Compact OS 文件。
+- 验证：`make check` 310 用例 / 3049 断言 / 0 失败；新增用户目录探测与
+  标签分类用例；真实 CLI 目录备份中 `keep.txt` 可提取、`OneDrive\cloud.txt`
+  不存在；`portable` 两轮 smoke、`check-dist`、`check-icons`、`check-shell`、
+  `check-docs` PASS。未验：真实 OneDrive 占位文件的 VSS 热备复测。
+- 另：同日 Lenovo WIMBoot 用户热备 `0x8004230F` 是
+  `VSS_E_UNEXPECTED_PROVIDER_ERROR`，不能归因于已加信任的火绒，也与 WIMBoot
+  无关；冷备同机成功，1.0.1.64 增加 wimlib-order compat 回退，见 docs/42 §89。
+- 产品：`D:\芥子还原1.0.1.61.exe`，46,486,586 字节，SHA256
+  `5C53C95A5D322D15A2296BF2D3DDE659252A7A173E0AE06349EF204DB453389C`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,244,922 字节，SHA256
+  `0C8D9DA4E6DED2D3F21526A25DA51116022FB5F923519C2D2E20B287580564D9`。
+
+## 1.0 RC5 救援菜单等待与选择重试（2026-12-06，内部 `1.0.1.60`）
+- 安装菜单默认等待 5→15 秒，给用户足够时间看清并按 2；不按键仍按原计划
+  自动还原。
+- “其他镜像”列表最多 12 条，当前默认项标 `(当前默认)`；提示“输入编号后
+  按回车”；无效编号/路径留在选择层重试，只有直接回车才返回上级菜单。
+- 1.0.1.59 的旧 ESP 载荷回收同时修复默认还原在引导层因空间不足失败、
+  看起来“什么都没做就回 Windows”的路径。
+- 验证：`test_recovery_guards` 38 项；`make check` 308 用例 / 3039 断言 /
+  0 失败；`check-shell`、`check-brand`、`check-i18n` 1331/1331、
+  `check-widths` 0 WARN、`check-versioninfo` 1.0.1.60。真实固件键盘流程
+  仍需 VM/实机复测。
+- 产品：`D:\芥子还原1.0.1.60.exe`，46,470,636 字节，SHA256
+  `837E0AF9121719166B0FC21A53C3AA041651442E1D465F17F484DAD7AA2FC2AC`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,228,972 字节，SHA256
+  `FFDA3469507E7066491907727E67641D715688BC9F0AAD3294BB91E29C790B83`。
+
+## 1.0 RC5 旧版 ESP 救援载荷回收（2026-12-06，内部 `1.0.1.59`）
+- 修复 100MB ESP 上仍有旧版 `EFI\ZJRESTORE` 载荷（约 29.6MB）时，新版本
+  误报“ESP 空间不足”：旧固件项已删但旧文件未识别，空间检查 `reclaim=0`。
+- 新增有边界的迁移清理：只识别 `ZJRESTORE`/`SysRecover`/`NineRestore`/
+  `SeedRecovery` 中同时具备我们已知文件组合的目录；先把旧日志抄到
+  `LogBaseDir\logs\legacy-esp\`，再删载荷并记录释放字节；第三方同名目录不动。
+- 这是 LEGACY 迁移代码，建议 2027 年中或下个大版本移除；没有旧目录时只做
+  一次目录扫描，零副作用。
+- 整理启动菜单：OEM 描述 `Windows 10.22H2 Pro x64` 不再被误判为目标 loader
+  缺失；`\EFI\ZJRESTORE\` 的旧 BCD/固件项一并清理；整理/校验失败自动写回
+  整理前 BCD，成功则明确“已恢复原菜单、未删除任何启动项”。
+- ESP 空间错误改为「取消 / 重试」：先自动清理旧载荷/旧日志，用户清理其它
+  文件后可直接重试；CLI/无人值守保持 fail-closed。
+- 验证：`make check` 308 用例 / 3039 断言 / 0 失败；`check-brand`、
+  `check-i18n` 1331/1331、`check-widths` 0 WARN、`check-versioninfo` 1.0.1.59；
+  `portable` 结果待回填。真实 100MB ESP、真实固件项删除和 GUI 点击待
+  VM/实机复测。
+- 产品：`D:\芥子还原1.0.1.59.exe`，46,470,207 字节，SHA256
+  `9DF7F66E6A92E7B043433752FF577C74127740C762FE227CD41E9552675C95CD`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,228,543 字节，SHA256
+  `EBD973CB21992C9167F39BC9A813F73A87016FB14F5ABE197633BA0D825F62D3`。
+
+## 1.0 RC5 对话框正文、冷备 ACL 与菜单输入（2026-12-06，内部 `1.0.1.58`）
+- 修复 120 DPI 下确认框只剩勾选项/按钮：float 控件在首次布局前 `GetPos()`
+  为 0，DPI 缩放把 XML pos/size 覆盖成 0；改为缩放固定锚点/固定宽高。
+  96 DPI 与模拟 125% 截图正文完整。
+- 冷备份改为 wimlib NTFS 卷采集（未挂载块设备），保留 Windows ACL、
+  命名数据流、重解析点和 DOS 属性；修复还原后回收站/开始菜单/用户 Profile
+  权限异常。WOF 文件按重解析点 + WofCompressedData 原样保存。
+- 救援菜单先切当前控制台、清启动阶段残留按键，再显示 5 秒倒计时；日志新增
+  `menu input: key=... wait=... tty=...`，避免按 2 被秒开吞掉。
+- 回滚清理同时删除各盘 `SeedRecover` 子目录任务文件；救援层没有主契约时
+  只放行 `menu_entry=1` 的常驻菜单任务（冷备份除外），防止一次性任务复活。
+- 冷备份发现旧任务/旧契约时不再硬拒绝：确认框给「取消 / 强行继续」，
+  用户明确选择后先清旧契约再继续；清理失败仍有残留才停止。CLI 默认不强行。
+- 验证：`make check` 306 用例 / 3026 断言 / 0 失败；`check-shell`、`check-brand`、
+  `check-i18n` 1325/1325、`check-widths` 0 WARN、`check-versioninfo` 1.0.1.58；
+  `run-backup-drill.ps1` 三模式 PASS；`test_conf_credible` 12 案例；
+  QEMU 串口确认菜单真实等待；`portable` smoke/check-dist/check-icons PASS。
+  真实 WOF 还原启动、真实键盘按 2、旧版目录采集 WIM 的 ACL 修复未验
+  （需重新冷备）。
+- 产品：`D:\芥子还原1.0.1.58.exe`，46,456,371 字节，SHA256
+  `8122E17DD86EEF952BEC26F978BD0AAC1A8AB99A173E8879CD0C05CE5E40E418`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,214,707 字节，SHA256
+  `BEB7DF8B5078F589D5762227BE8C90B06682DEB979624841B47758B4F5759853`。
+
+## 1.0 RC5 日志提示、模式底槽阴影与镜像选择（2026-12-06，内部 `1.0.1.57`）
+- 恢复日志结果框的三段提示：导出位置、请说明步骤和现象、包内日志/转储可先查看；
+  不恢复安全模式按钮。
+- 按最终设计图收紧左上角模式底槽：浅半透明底、2px 内阴影、1–2px 外阴影，
+  去掉大范围深色过渡；Tab 本体不变。
+- 修复冷备份镜像落在隐藏的 `D:\\SeedRecover` 后，GUI「搜索」看不到；搜索直接
+  扫日志家并放行自有隐藏目录。
+- 菜单等待：Windows/bcdboot 默认 30 秒视为“没有用户设置”，菜单安装/还原/
+  修复引导统一写 0；其它原值保留。
+- 修复「按 2 选择其他镜像」总是空列表：BusyBox `find` 不支持 `-size +10M`，
+  扫描整体失败；改为 `-size +10240k`，并加深到 5 层/无结果 8 层、默认镜像
+  补入候选。
+- 验证：`make check` 306 用例 / 3026 断言 / 0 失败；`check-shell`、`check-brand`、
+  `check-i18n` 1321/1321、`check-widths`、`portable` smoke、`check-dist`、
+  `check-icons` 通过。真实开机按键/列表选择和 200% DPI 阴影未复测。
+- 产品：`D:\芥子还原1.0.1.57.exe`，46,446,400 字节，SHA256
+  `BC79DB28BAADFC9FEA9483C7D2846649B02A10F428E716EEE9E8B862DB397264`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,204,736 字节，SHA256
+  `C249A0D018B5CDE37D5BAAE274E212CB212531888A49E47C212B9DC11BD5C412`。
+
+## 1.0 RC5 冷备份 WOF、重复 0E 菜单、启动等待与安全模式按钮（2026-12-06，内部 `1.0.1.53`）
+- 冷备份修复 Windows 10 Compact OS / WOF 压缩文件：随包加入 NTFS-3G
+  system-compression 插件，冷备源卷优先 ntfs-3g 只读挂载；不再因
+  `poqexec.exe: Not supported` 在 81% 中止。
+- 修复还原后重复 Windows 菜单：只删除 `device/osdevice=unknown` 且未被默认、
+  一次性启动或其它对象引用的标准 Windows loader；第三方/自定义项保留。
+- 启动等待时间按目标系统原值保留；新盘没有原 BCD 时统一 0，不再继承正在
+  运行主机的 30 秒。
+- 「日志」结果框取消「重启进安全模式再测」按钮，只保留完成/打开日志目录，
+  不再从日志流程写 safeboot。
+- 验证：`make check` 305 用例 / 3016 断言 / 0 失败；`check-shell`、`check-brand`、
+  `check-i18n`、`check-widths`、`portable` smoke、`check-dist`、`check-icons`
+  通过；QEMU 真实 WOF 文件读取 + wimcapture 通过。
+- 未验：用户 888GB 真实冷备份、真实 0E 现场二次修复、GUI 点击。
+- 产品：`D:\芥子还原1.0.1.53.exe`，46,444,096 字节，SHA256
+  `33E9F3BEAA2AB29209835FB7592952279BA7862C57F18C792ADC93910C9D7479`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,202,432 字节，SHA256
+  `3791836B1681CC4D694F47BD9E6B0FE866866064473993540C34F9F3B2D85369`。
+
+## 1.0 RC5 对话框 DPI 与顶部模式底槽修正（2026-12-06，内部 `1.0.1.51`）
+- 弹窗/对话框按所在显示器 DPI 缩放：确认框、密码框、单实例框的控件坐标
+  与字号统一放大；ISO 提取、分区向导、多空盘选择、删除旧系统/返回旧系统
+  进度窗的外框、子控件和字体同步缩放，不再固定停在 96 DPI。
+- 顶部「文件>系统 / 系统>文件」保持原尺寸与原文字位置；立体效果改到两枚
+  Tab 背后的整段底槽：顶部暗、底部亮、内部上沿渐隐阴影，形成内凹感。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell`、`check-brand`、
+  `portable` smoke、`check-dist`、`check-icons` 通过；874×537 实截图核对底槽。
+- 未验：真实 200% DPI 多显示器下的点击观感、各原生对话框实机截图。
+- 产品：`D:\芥子还原1.0.1.51.exe`，46,381,915 字节，SHA256
+  `96935E900D7B2A1799173CBA55A3A146D611B31C8A8305828E23F90FDC9DD530`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,140,251 字节，SHA256
+  `582AD1686754FE6F9F68F187CFC9BB414F4FC4A1A8DD60D5A8532BDB1E1F16EA`。
+
+## 1.0 RC5 Linux init 换行与 0xc000000e 默认 BCD 修复（2026-12-06，内部 `1.0.1.50`）
+- 修复救援 initramfs 的 CRLF/UTF-8 BOM：`/init` 的 `#!/bin/sh\r` 无法执行，
+  导致选完 VESA 模式后直接落到 `~ #`；统一 LF、去 BOM 并重建载荷。
+- 修复恢复后 `{bootmgr} default` 指向 `device/osdevice=unknown` 的
+  Windows loader：有效 loader 现在接管 default，修复引导不再只补并列条目。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell`、`check-brand`、
+  `portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实 Win7 x64 VM 恢复后首启、BCD 默认项实际回读。
+- 产品：`D:\芥子还原1.0.1.50.exe`，46,376,281 字节，SHA256
+  `1D61D8E91A14C25D4563A82E7E9A3984295999C78FB54307DC4958E0FE4A126B`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,134,617 字节，SHA256
+  `E30DD1AA843037E51670EECABC80AFEDED89A83F369FBD8DD070CB56F517956D`。
+
+## 1.0 RC5 VESA 模式与顶部 Tab 立体效果（2026-12-06，内部 `1.0.1.49`）
+- 修正 BIOS 救援 `vga=792` 被解析成无效 0x318 的问题，改用现场 VESA 表
+  0x345（1280×1024×32）；旧菜单自动刷新，不再停在模式选择/命令行。
+- 顶部「文件>系统 / 系统>文件」选中贴片增加双层柔和投影、冷灰描边和
+  顶部高光；分段底槽加轻外阴影/描边，保持原尺寸与文字位置。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell`、
+  `check-brand`、`portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实 OEM BIOS 是否有 0x345、真实屏幕/200% DPI 阴影观感。
+- 产品：`D:\芥子还原1.0.1.49.exe`，46,377,071 字节，SHA256
+  `23958734852A3A67424AE891CABB831BBBB1AEB94B29A5946E7AE427CE415F00`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,135,407 字节，SHA256
+  `75C71E8F7A6681F00D949635CE86A7A9B3983D3247B64B5E426DA0EAC08BAF45`。
+
+## 1.0 RC5 旧 `_zjresy` 契约可在界面处理（2026-12-06，内部 `1.0.1.48`）
+- 冷备暂存发现旧 `C:\_zjresy*.log` 时，Windows 侧任务状态/取消/失效清理现在
+  同时识别旧 `_zjresy` 和新 `_seedre` 日志，不再出现“提示有任务、界面却处理不了”。
+- 新暂存写 `_seedre` 前清同目录旧日志；清理按 task_id 精确匹配，归属不明保留。
+- Linux init/lite 继续双模式发现；新写入只写 `_seedre`。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell`、`check-brand`、
+  `portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实 VM 中旧冷备任务的查看/取消/重试。
+- 产品：`D:\芥子还原1.0.1.48.exe`，46,376,414 字节，SHA256
+  `C24267EEDB973B7747E11913BA55391585A1B39527433DD4BE21440444225CEB`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,134,750 字节，SHA256
+  `64B115C65985E7EF96986637F8A35B24BAD0D9E297B736AEBF5B830CC419D66D`。
+
+## 1.0 RC5 内部标识全量改名（2026-12-05，内部 `1.0.1.47`）
+- `sysrecover` → `seedrecover`，`SYSRECOVER_*` → `SEEDRECOVER_*`，覆盖
+  源码、测试、工具链；旧命名空间不再使用。
+- 引导目录 `ZJRESTORE` → `SeedRecover`，任务日志 `_zjresy` → `_seedre`；
+  旧路径/旧日志仍保留识别与清理，避免旧菜单和旧任务失联。
+- 旧系统标记新写 `SeedRecover.txt`，旧 `NineRestore.txt` 仍可读。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell` PASS；
+  `check-brand`、`portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实旧 BIOS/UEFI 菜单自动升级、旧 `ZJRESTORE`/旧 `_zjresy` 任务迁移。
+- 产品：`D:\芥子还原1.0.1.47.exe`，46,373,882 字节，SHA256
+  `39E1B75073ABED303EA2232613FBBBA495A67CF75C65BFD8066A79B57C057668`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,132,218 字节，SHA256
+  `A7DE3141B2DEBB93B51B39022588BF27A790C000E8621E3E40A614B245072341`。
+
+## 1.0 RC5 品牌统一、菜单分组与镜像缺失防护（2026-12-05，内部 `1.0.1.46`）
+- 用户可见品牌统一为 SeedRecover / SeedRe / 芥子还原：EXE 名、安装目录、
+  快捷方式、BIOS/UEFI 启动项描述、界面文案全部改新；旧名仅用于升级识别。
+- 状态栏进度条/百分比移到右半区，不再遮挡左侧状态文字。
+- 还原菜单：默认镜像先验证再倒计时，缺失时直接进入“选择其他镜像”，
+  写入 conf 后回读并重新定位，失败不再回退旧镜像。
+- 整理启动菜单：未识别本机 Windows loader 时按“无修改=已干净”返回，
+  不再把无需修改误报为失败。
+- 菜单分组：安装/删除启动还原功能互斥同组；异机还原与驱动导出相邻；
+  选项开关集中；热键改为“修改开机热键…”且永久可点。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell` PASS；
+  `portable` smoke、`check-dist`、`check-icons`、`check-brand` 通过。
+- 未完成：内部 `ZJRESTORE` 引导目录、`_zjresy` 日志名、`sysrecover` 命名空间
+  仍保留旧兼容标识，需单独迁移版本；旧任务/旧菜单实机迁移未验。
+- 产品：`D:\芥子还原1.0.1.46.exe`，46,373,007 字节，SHA256
+  `25F65D8BC725047D9EEE1AB966C2BEB3B82CF5348333F4AB5FA14F2A79FDC203`；
+  `dist\SeedRecover-Portable-CLI.exe`，46,131,343 字节，SHA256
+  `376E9730C6736E6FE282BE85F1A84BF62563A5DA41A2265033E934F5AF44B2B1`。
+
+## 1.0 RC5 BIOS 中文、进度单行、空盘选择与确认框（2026-12-05，内部 `1.0.1.43`）
+- BIOS 救援层内核行增加 `vga=792`，走 VESA fbcon，恢复/备份/冷备的 `say2`
+  中文在 BIOS 下也能显示；旧 menu.lst 自动刷新；不支持 VBE 时仍回退英文。
+- 写入进度条：apply 期间降低控制台 printk 级别，避免内核消息把 `\r` 进度
+  顶成多行；dmesg 仍保留并在结束后汇总。
+- 多空盘“选择要安装系统的硬盘”改为按内容/工作区自适应，列表缩短、底部
+  下一步/取消不再被裁。
+- 还原确认框右上角 X 现在等同取消（含原生 WM_CLOSE），且不会覆盖用户点的
+  “开始还原/重启后清空”结果。
+- 主界面三张卡片四段间距 12px→24px，窗口 1500×824→1500×872（100% 874×537）。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；`check-shell` PASS；
+  `portable` smoke、`check-dist`、`check-icons` 通过；QEMU BIOS 实测
+  `FONT: loaded ... console vt, tty=/dev/tty0`。
+- 未验：真实 OEM BIOS 屏幕字形/VBE、真实长写入观感、选择框/确认框实际点击、
+  200% DPI 主界面截图。
+- 产品：`D:\芥子还原1.0.1.43.exe`，46,367,033 字节，SHA256
+  `F9A778DFAF5BEFE317108C19573617EB6AB2EF81ED8D39F6F187F98042278C5E`；
+  `dist\SysRecover-Portable-CLI.exe`，46,125,369 字节，SHA256
+  `831DBACC9B2F18B66845E7B8EED45068B44E0632FDC81A42DFCAE204C52B6200`。
+
+## 1.0 RC5 还原中文、冷备百分比与 UEFI 开机热键（2026-12-05，内部 `1.0.1.42`）
+- Linux 还原流程补充 11 处中文 `say2`：扫描启动分区、处理镜像、扫描系统文件、
+  保存/恢复启动菜单、清空目标分区、首启清理、bootfix、PBR、ESP、EA；
+  全部复用现有 176 字字模，不新增字形。
+- 冷备心跳每 20 秒读取 wimlib 输出的最后一个 `(NN%)`，显示
+  「正在写入镜像 NN%, 请稍候...」；扫描阶段无百分比时回退原文案。
+- 新增 UEFI 用户自选开机热键：读取 `BootOptionSupport` 判断支持；
+  `Key####` 绑定常驻 `Boot####`，支持 F1–F12/Delete/Esc；CRC32 覆盖整条
+  `Boot####`，重写后自动刷新；删除启动项前先删热键，第三方占用不覆盖。
+- GUI「更多功能 >> 设置开机热键…」；BIOS/未安装时置灰，文案已进中英词典。
+- 验证：`make check` 300 用例 / 2939 断言 / 0 失败；救援字模 84 条/176 汉字、
+  `check-shell` PASS；`portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实 UEFI 固件热键触发/固件 Setup 抢键、VM/PE 中文显示、真实冷备
+  百分比观感、热键弹窗点击与 200% DPI。
+- 产品：`D:\芥子还原1.0.1.42.exe`，46,365,742 字节，SHA256
+  `B7C4530CCD651FB7B45B2FA65B728838AA98D8355DF2D63658F6ACFF27F7FF05`；
+  `dist\SysRecover-Portable-CLI.exe`，46,124,078 字节，SHA256
+  `717207B15B3F4882456C670F2EF62F260BB566F9B76DD1759E5AC8BAE9B07F99`。
+
+## 1.0 RC5 Win7 VM 四项收口（2026-12-05，内部 `1.0.1.40`）
+- 桌面快捷方式：首帧后修复目标为 `SysRecoverUI.exe` 的现有 `.lnk`；目标/起始
+  位置与当前安装路径不一致时按实际路径重建，兼容 x86 系统还原 x64 后误指
+  `Program Files (x86)` 的现场。
+- 重启还原确认框“保留以前的旧系统”不再按 `~old` 预选，默认永远不勾选；
+  用户显式勾选才保留。
+- “重启后备份”确认按钮/状态统一为“开始重启”“正在准备/已准备好”。
+- 冷备采集增加中文心跳：现场 209 秒 wimlib 采集期间每 20 秒显示
+  “正在写入镜像, 请稍候...”和“请保持开机”，不再像卡死。
+- 救援层启动/扫描/重试/交换/分区/mkntfs/写入/修复/清理/重启阶段增加中文状态；
+  只使用现有 176 字字模，不新增字形。
+- 验证：`make check` 295 用例 / 2891 断言 / 0 失败；救援字模 68 条/176 汉字、
+  `check-shell` PASS；`portable` smoke、`check-dist`、`check-icons` 通过。
+- 未验：真实 Win7 x86→x64 快捷方式修复、冷备长等待/取消、VM 控制台显示。
+- 产品：`D:\芥子还原1.0.1.40.exe`，46,334,627 字节，SHA256
+  `BAB1653AEFD43009665D5BF034D482DC989BBD661E06B2DB0DDFF44A8D00B5A3`；
+  `dist\SysRecover-Portable-CLI.exe`，46,092,963 字节，SHA256
+  `9A91C63E86821C96D7A5B49C6EDE2550610DBE728CA712F8BDF49744A023620C`。
+
+## 1.0 RC5 重启后备份按钮与 Linux 救援中文状态（2026-12-05，内部 `1.0.1.39`）
+- 「重启后备份」确认框按钮「暂存并重启」改为「开始重启」；相关状态改为
+  「正在准备/已准备好，正在重启」，确认正文改为「保存本次备份设置并重启」。
+  英文词条 `Start reboot`，不再让用户猜“暂存”是什么。
+- Linux 救援层在启动、扫描、镜像重试、交换、分区、mkntfs、wimlib 写入、
+  引导修复、清理和重启等阶段前后增加中文状态句；只使用现有 176 字字模，
+  不新增字形，机器日志/进度契约不变。
+- 验证：`make check` 295 用例 / 2891 断言 / 0 失败；救援字模 68 条中文提示
+  / 176 汉字、`check-shell` C8/列宽/initramfs 12/12 PASS；`portable` smoke、
+  `check-dist`、`check-icons` 通过。
+- 未验：真实 VM 控制台/串口中文显示与长时写入观感、Win7/PE。
+- 产品：`D:\芥子还原1.0.1.39.exe`，46,321,656 字节，SHA256
+  `2100718D97E6C0228C0C221BB6D2593BBD125E3693EE58706E760FF8A2C4C0DF`；
+  `dist\SysRecover-Portable-CLI.exe`，46,079,992 字节，SHA256
+  `35BDBF5C27F865B25F84EECA654AF172CF9B74FE417747B28CDE6BB848A91710`。
+
+## 1.0 RC5 空盘无硬件序列号的可复核初始化（2026-12-05，内部 `1.0.1.38`）
+- 修复 VMware/部分 IDE 空盘 `StorageDeviceProperty` 无序列号时 GUI 直接拒绝
+  「创建分区」的问题；新增 SCSI 控制器位置（Port/Path/Target/Lun）作为补充身份。
+- 空盘无序列号时明确提示风险（默认不继续），计划冻结编号/型号/容量/位置；
+  清盘前及每步 diskpart 前仍要求空盘，序列号后来可读、位置/容量/型号变化拒绝。
+- 正常还原/返回旧系统的 GPT GUID、MBR 签名、硬件序列号策略不变；原提示中的
+  字面量 `\n` 一起移除，新增文案同步 i18n。
+- 验证：`make check` 295 用例 / 2891 断言 / 0 失败；`portable` smoke、
+  `check-dist`、`check-icons` 通过。
+- 未验：真实 VMware 空盘 diskpart、Win7 安装/启动；Win7 对 VMware LSI SAS
+  的驱动识别另属独立问题。
+- 产品：`D:\芥子还原1.0.1.38.exe`，46,320,427 字节，SHA256
+  `2ABDDC1417A8C43AEAAB0FCB0FA09827A22854A0FDF1BA6134D7B4F6322E9F10`；
+  `dist\SysRecover-Portable-CLI.exe`，46,078,763 字节，SHA256
+  `02252047C65618C2AAADFEBB9F8E0673261671878991261C29265F8C0F3FECCD`。
+
+## 1.0 RC5 日志细化、四段等距与开机菜单 5 秒选择（2026-12-04，内部 `1.0.1.37`）
+- VSS 关键步骤逐句记录成功/失败、HRESULT 与耗时；四种请求器组合、full 回退、
+  最终失败汇总都留日志；冷备契约/BCD 导出/自动转向也补了关键步骤和错误码。
+- 主界面顶部装饰条下、三张白卡之间、底部装饰条上共四处间距统一为 12px；
+  第一步卡下移 7px、第三步卡上移 8px，卡内控件随卡片平移。
+- 更多功能「还原到装机前的旧系统…」按编号、内核、SYSTEM 与 winload 可读性
+  后台探测，不满足时置灰；探测在首帧后执行，不在菜单打开时扫盘。
+- 常驻启动菜单新增 5 秒选择：回车/超时还原安装时镜像；按 2 扫描本地
+  `.wim/.esd` 或手输路径选择其他镜像；按 3 重启回 Windows。一次性暂存任务
+  不显示该菜单；BIOS `menu.lst` 与 UEFI 命令行走 `zjentry=menu|temp` 区分，
+  旧版 BIOS 绑定需重新「安装到启动」一次。
+- 救援字模扩到 176 个汉字，`THIRD_PARTY_LICENSES.txt` 子集数量与修改声明同步。
+- 验证：`make check` 294 用例 / 2882 断言 / 0 失败；`portable` smoke、
+  `check-dist`、`check-icons` 见交付记录。
+- 未验：真实开机菜单倒计时/选盘、真机 VSS 失败转向、200% DPI、Win7/PE。
+- 产品：`D:\芥子还原1.0.1.37.exe`，46,315,514 字节，SHA256
+  `8F8261A19A8B5103C62024D4D70DE4C506ED726358A07549D105AEF811560CF6`；
+  `dist\SysRecover-Portable-CLI.exe`，46,073,850 字节，SHA256
+  `77E5E26FC379AE6A94708C2198FA5E0033AD80D19C422A62906B4DDB4132D2C0`。
+
+## 1.0 RC5 菜单改名、热备失败自动转向与顶栏修正（2026-12-04，内部 `1.0.1.35`）
+- 「更多功能>>」备份项改为「备份不重启（在PE中或非正使用的离线分区）」与
+  「重启后备份（备份当前系统等受保护分区）…」。
+- 热备份在 VSS 服务/快照创建阶段失败时自动转向：运行中的系统盘 →「重启后备份」
+  （确认后暂存任务并重启进恢复环境离线采集）；PE/离线分区 →「备份不重启」本次
+  直接读取，不重启。转向核对源分区仍与失败时一致；增量备份不自动转整盘冷备，
+  避免覆盖已有时间点；转向被接管后不再重复弹「备份失败」。
+- 顶栏位图去掉自带的半截回纹，与装饰条之间恢复约 9px 连续渐变；模式切换框整体
+  下移 7px，底色按「应该的界面」加深。
+- 验证：`make check` 292 用例 / 2871 断言 / 0 失败；`portable` 的 smoke、
+  `check-dist`、`check-icons` 通过。
+- 产品：`D:\芥子还原1.0.1.35.exe`，46,273,670 字节，SHA256
+  `E395C235B46E42A4E80D000B653C46F844D48C4D4ECC61E5A69EBF299D994FA5`；
+  `dist\SysRecover-Portable-CLI.exe`，46,032,006 字节，SHA256
+  `95CC862E90888C92AFF7A4ABBBC8B2FAAEBE94E223B15B548CCD2C9E529B511F`。
+
+## 1.0 RC5 备份页冷备份直接入口（2026-12-04，内部 `1.0.1.34`）
+- 备份页「更多功能>>」的「冷备份并重启（内置救援层）…」改为**直接可用**：
+  点击后自动选择当前运行的系统分区；保存位置为空时自动生成到数据盘；
+  仍保留目标确认、同名覆盖提示和“暂存→重启→救援层离线采集”流程。
+- 还原页不增加该入口（用户明确：备份中的更多功能有即可）。
+- 验证：`make check` 292 用例 / 2871 断言 / 0 失败；`portable` smoke、
+  `check-dist`、`check-icons` 通过。
+- 产品：`D:\芥子还原1.0.1.34.exe`，46,270,150 字节，SHA256
+  `D500F5A8F2C4127AFAA2115A184F91DE26106A1D009B7E1E48879BE996808E71`；
+  `dist\SysRecover-Portable-CLI.exe`，46,028,486 字节，SHA256
+  `457DA1AD5C39943A653D50CEF6C3B16FC84A087D061C96FD294D3EF0F9532BE6`。
+
+## 1.0 RC5 界面双倍位移与冷备份根因补强（2026-12-04，内部 `1.0.1.33`）
+- 界面按用户更正把上次的三处位移**再加一倍**：`TopBand` 92..122→97..127；
+  `PartTitle` x=229→243（与第二步徽标间隙 25→39）；`Card3` 602..729→608..727。
+- 默认热备只走原生 VSS COM；`Win32_ShadowCopy` 的 WMI 通道不再进入备份
+  默认回退链（本次现场同样返回 provider failure 12），WMI 仅保留在
+  `vssprobe`/诊断入口作为多渠道对照和旧卷影清理。
+- VSS 在四种 copy-backup 组合后增加 `VSS_BT_FULL` 回退，用于排除请求器
+  备份类型不兼容；`sysdiag`（火绒）过滤驱动会写入诊断标记和用户提示。
+- 所有写 BCD 前的备份统一走 `BcdBackupStoreOrExport`：原始副本失败改用
+  `bcdedit /export`，两者都失败才拒绝；原始读取加 `SeBackupPrivilege` +
+  `FILE_FLAG_BACKUP_SEMANTICS`，并分别记录 open/info/size/read 的 Win32
+  错误码和文件属性。冷备份记录 ESP 可用空间。
+- 详细取证与未证实边界见 `docs/49`；默认热备/冷备份不再依赖 WMI。
+- 验证：`make check` 292 用例 / 2871 断言 / 0 失败；`portable` smoke、
+  `check-dist`、`check-icons` 通过（最终数值见 docs/42 §67）。
+- 产品：`D:\芥子还原1.0.1.33.exe`，46,269,624 字节，
+  SHA256 `51AAAADA7FA81A87A5A31A8107111A840919079B0529855EFA1A3D65E9716F3C`；
+  `dist\SysRecover-Portable-CLI.exe`，46,027,960 字节，
+  SHA256 `2736D91A11F4A25815D173FE87C48C48DB3842161902C1771F4CC40C096ADF4D`。
+- 未验：真实 Lenovo UEFI + 运行中 Windows 的 VSS/BCD 组合、真实 GUI 点击、
+  Win7/PE；火绒已在用户 VM 里实测排除（装火绒后热备份仍成功），但物理机
+  VSS 的具体存储/状态原因仍需一次实机对照日志。
+- 后续证据更正：用户 VM 的低容量/空 shadowstorage 对照也全部通过；
+  Seagate ST4000DM004 是 512e（非 4Kn），且为 F: 数据盘。VSS 失败早在
+  1.0.1.1（11-27，wimlib 内置路径）即出现，不是 1.0.1.13 COM 请求器回归。
+  VM 增加第二块 4TB GPT/NTFS VMware NVMe 后，1.0.1.13 WIM 热备及四模式
+  `vssprobe` 仍成功；第二盘改 SATA 后也成功，数量/容量/总线拓扑排除。
+  根因分析与下一项软件/服务/COM+ 诊断见 docs/49；1.0.1.33 中 sysdiag 提示
+  属未证实启发式，后续产品版应修正为中性建议。
+
+## 1.0 RC5 冷备份 ESP BCD 修复与三处界面微调（2026-12-04，内部 `1.0.1.32`）
+- 冷备份并重启：不再把 ESP 上活动 BCD 的字节级副本当硬门槛。运行中的
+  Windows 持有 BCD hive 时原始读取可能 sharing/access denied；原始副本失败
+  改用 `bcdedit /export` 活动库作为回滚备份，仍失败才拒绝武装（PIT-305）。
+- 冷备份 UEFI 路径改用 `AcquireEspRoot` 获取目标盘 ESP；目标 ESP 无 Windows
+  BCD 时 fail-closed；原始 BCD 读取失败记录 Win32 错误码。
+- 用户 2026-12-03 三处界面：`TopBand` 87→92；`PartTitle` 215→229；
+  `Card3` 596..731→602..729（上 6 + 下 2）。
+- `tools/check-secrets.py` 非 git 回退不再读 5GB 级 `.qcow2/.vhdx`，并加 4MiB
+  文本上限，避免 `make check` MemoryError。
+- 构建链：x86 资源改用 `mingw64\bin\windres.exe -F pe-i386`；所有 i686 配方先把
+  `mingw32\bin` 放到 PATH 最前。本工具链的 32 位 `cc1/cc1plus` 若先加载到
+  `mingw64` 的同名 `libwinpthread-1.dll` 会静默退出（rc=1，无错误文本）。
+- 验证：`make check` 292 用例 / 2872 断言 / 0 失败；`portable` 的两轮
+  `smoke-portable`、`smoke-bootstrap-safety`、`check-dist`、`check-icons`
+  全部 PASS；救援载荷重建为 `1.0.1.32`（729 entries / 492 modules）。
+- 产品：`D:\芥子还原1.0.1.32.exe`，46,262,097 字节，
+  SHA256 `D4228F573A0C55F279DFFE48DD6870C932EDD1E1C892451922D9E0DB1F0ACDCC`；
+  `dist\SysRecover-Portable-CLI.exe`，46,020,433 字节，
+  SHA256 `4F1176D47024F52D0BF4BD15C3C1270978AAFC7588C60FBC84AFFAB51DB627A6`。
+  单文件属性页 File/ProductVersion 均为 `1.0.1.32`；`OriginalFilename` 沿用
+  stub（`portable-stub-gui.exe` / `portable-stub.exe`），与历史发布一致。
+- 未验：真实 Lenovo UEFI + 运行中 Windows 的 ESP BCD 锁定场景、真实 GUI 点击、
+  Win7/PE；需用户用下一版复测冷备份。QEMU 三条未判定场景（identity/missing/GUI）
+  仍待重跑，客户机基线是旧构建，不覆盖本次修复。
+
+## 1.0 RC5 顶部装饰条下沉与整段页签灰底（2026-12-02，内部 `1.0.1.31`）
+- 顶部装饰条 `TopBand` 由 `y=80..110` 下沉到 `y=87..117`。
+- 页签灰底改为整段 `SegHost x=32..506, y=12..75`（约 474×63），
+  同时包住「文件>系统」「系统>文件」；未选中 Tab 不再单独画小底。
+- 第二步蓝块保持 `TableTray y=390..581`，标题在白色卡片上。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；`run-ui-check.ps1`
+  25/25；`run-functional-check.ps1` 8/8 步 PASS。
+- 产品：`D:\芥子还原1.0.1.31.exe`，46,249,297 字节，SHA256
+  `1653421E4C9C916B6F8C4EDD19D7828EE496CCFDDB88493B202463BDC68AB67E`；
+  `dist\SysRecover-Portable-CLI.exe`，46,007,633 字节，SHA256
+  `4332BD07C8AE453238763C951F84E1122E035CC40D3FEB3D8D7C0D25A53A739F`。
+- 未验：真实 GUI 点击/拖动、Win7/PE、真实固件；冷备 `.zjold.$$`
+  磁盘满/mv 失败回滚仍未注入。
+
+## 1.0 RC5 装饰条配色、未选中页签底色与第二步蓝块（2026-12-02，内部 `1.0.1.30`）
+- 重新导入配色修正后的 `正确的装饰条上方/下方.png`（1496×30），
+  上下装饰条使用新图。
+- 未选中页签增加半透明浅蓝贴片 `0xE6CFE0E9`，明确表示可切换。
+- `TableTray` 顶部 `333→390`，蓝块只包住「盘符·系统类型」表头和分区行，
+  不再覆盖「第二步 系统安装位置」标题。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；`run-ui-check.ps1`
+  24/24；`run-functional-check.ps1` 8/8 步 PASS。
+- 产品：`D:\芥子还原1.0.1.30.exe`，46,248,765 字节，SHA256
+  `EF7404A8C8E163E4A7148EF9BF717D606CB8F37D127C21460E9E18311A885BCB`；
+  `dist\SysRecover-Portable-CLI.exe`，46,007,101 字节，SHA256
+  `0FD6E061C94EA87E37D990AAF9C3616F5BC616BC9506EDB76FB184B3ACEEAB55`。
+- 未验：真实 GUI 点击/拖动、Win7/PE、真实固件；冷备 `.zjold.$$`
+  磁盘满/mv 失败回滚仍未注入。
+
+## 1.0 RC5 装饰条 30px 修正与上下镜像（2026-12-02，内部 `1.0.1.29`）
+- 下方装饰条改用 `正确的装饰条下方.png`（1496×30）；顶栏底部新增
+  `TopBand`，使用其 180° 翻转版 `正确的装饰条上方.png`。
+- 窗口高度 `817→824`，状态栏随 30px 装饰条下移 7px；`BottomArt`
+  改为 `y=731..761`，100% 高度 508。
+- 新增 `CTopBandUI`/`top-band.png`，`package`/`dist-skin`/自复制清单同步。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；`run-ui-check.ps1`
+  22/22；`run-functional-check.ps1` 8/8 步 PASS。
+- 产品：`D:\芥子还原1.0.1.29.exe`，46,248,723 字节，SHA256
+  `8BDFAE67053EC7722C5B5A421BC8F15CE8942B2D56B4AF8CB6AA0B52BE54BB97`；
+  `dist\SysRecover-Portable-CLI.exe`，46,007,059 字节，SHA256
+  `63660236EFB9842D20693A0C64FB77E78FB9DC6E6A3DFBB22C94B01204F30920`。
+- 未验：真实 GUI 点击/拖动、Win7/PE、真实固件；冷备 `.zjold.$$`
+  磁盘满/mv 失败回滚仍未注入。
+
+## 1.0 RC5 主界面外圈/状态栏/按钮阴影微调（2026-12-02，内部 `1.0.1.28`）
+- 上/左/右去掉 2px 面板内边距（`inset 3→1`），最外圈保留 1px 黑线；
+  底部不改。
+- 窗口高度 `844→817`，状态栏内容整体上移 27px；`FooterPaper` 改为
+  `y=754..813`，保留上方唯一装饰条。
+- 「浏览系统镜像」「搜索」「浏览保存位置」「开始还原」去掉按钮阴影，
+  统一为平面标准按钮；`esd(慢)` 保持 28px/`#244E61`。
+- 修复“构建了但实际运行仍旧”：`make gui` 同步 `dist\skin`，
+  `test_main_skin` 增加 `dist/skin` 与源 `skin/` 字节一致检查。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；check-docs/check-brand/
+  check-i18n/check-widths/check-shell/check-versioninfo、package/portable
+  双 smoke、SHA256、dist-check、图标检查通过。
+- 全自动功能门禁 `run-functional-check.ps1`：`make check` + 源码/打包 UI
+  校验 + 普通还原 + 冷备三模式，8/8 步 PASS；UI 校验 20/20 断言 PASS。
+- 产品：`D:\芥子还原1.0.1.28.exe`，46,270,395 字节，SHA256
+  `4172BB9E095E567E369E6A5F313583DBB6F5645739657649CAAA3FAA97763D1F`；
+  `dist\SysRecover-Portable-CLI.exe`，46,028,731 字节，SHA256
+  `3C9557D09757EA8220A6EA79DA398C41524F9865B020E795093B8C48AEA98AF4`。
+- 未验：真实 GUI 点击/拖动、Win7/PE、真实固件；冷备 QEMU 边界同 1.0.1.27。
+
+## 1.0 RC5 主界面 4 项修正与冷备救援层 QEMU 演练（2026-12-02，内部 `1.0.1.27`）
+- 主窗口最外圈 1px 改为黑色；删除第三步与状态栏之间多余的装饰横条；
+  「无忧论坛T」与状态文字同字号/同颜色；「系统>文件」页 `esd(慢)` 与
+  「浏览系统镜像」同字号/同色，「不限速」与「静默」同字号，
+  `静默`/`同时备份ESP`/`不限速C` 对齐同一水平线。
+- 修复“构建了但实际运行仍旧”：`make gui` 现在同步 `dist\skin`，
+  `test_main_skin` 增加 `dist/skin` 与源 `skin/` 字节一致检查。
+- `tests/test_main_skin.py` 增加对应回归；打包后实跑截图见 `docs/42` §60。
+- QEMU 冷备救援层演练新增 `run-backup-drill.ps1`：`overwrite`/`reject`/
+  `dest-identity` 三种模式全部 PASS；普通还原演练复跑 11/11 PASS。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；check-docs/check-brand/
+  check-i18n/check-widths/check-shell/check-versioninfo、package/portable
+  双 smoke、SHA256、dist-check、图标检查通过。
+- 产品：`D:\芥子还原1.0.1.27.exe`，46,270,544 字节，SHA256
+  `FB34B0EA8BFC36E9FE908652D5AA8AE17F6FB9A46601B42DFC747A9FAE4F7526`；
+  `dist\SysRecover-Portable-CLI.exe`，46,028,880 字节，SHA256
+  `D756793FC58A6E2F0B708962FE0005CD0B4E8DBE6AC9FBC7CC52265CC578FE58`。
+- 未验：真实 `.zjold.$$` 的 `mv` 失败/磁盘满回滚未注入；Windows 侧冷备
+  取消/BCD 武装、自删除、真实返回旧系统、Win7/PE、真实 GUI 点击与固件。
+
+## 1.0 RC5 最终收口：返回旧系统写前身份与冷备 BCD 后取消（2026-12-03，内部 `1.0.1.26`）
+- `StageReturnOld` 在写 BCD/任务契约前重新枚举目标并调用
+  `RecheckTargetBeforeWrite`；确认后盘符/映射变化时停止。
+- 冷备 `BcdExport` 活动库后、武装入口前再检查取消；取消只撤回本次任务。
+- 验证：`make check` 291 用例 / 2865 断言 / 0 失败；check-i18n 1300 键；
+  check-shell initramfs 12/12；package/portable 双 smoke 全通过。
+- 产品：`D:\芥子还原1.0.1.26.exe`，46,282,920 字节，SHA256
+  `D1BE7CB0B882F84BB0701EE6A4B3F727BDF85FCA77F8A09ACD11C4278A754ABB`；
+  `dist\SysRecover-Portable-CLI.exe`，46,041,256 字节，SHA256
+  `4B7FCB8CA85977BCF3AB3E404210267EC8BDB4A1DAC354C3032E50C1D6EDE61D`。
+- 未验：真实返回旧系统、冷备取消/覆盖/BCD 武装、Win7/PE；仅本地出包。
+
+## 1.0 RC5 Codex 复核收口：冷备取消/覆盖/BCD、删除边界与弱身份（2026-12-03，内部 `1.0.1.25`）
+- 冷备取消：根契约清理增加 `task_id` 过滤；软件目录/备用 ZJRESTORE 也只删
+  本次任务。第一次取消早于任务写入时不清理任何任务；武装失败只撤回本次任务。
+- 冷备覆盖：救援脚本先把旧镜像改名为 `.zjold.$$`，新镜像提交成功后才删旧；
+  提交失败回移旧镜像，不再先删旧再 `mv`。
+- 冷备 BCD：武装前 `BcdExport` 备份当前活动库；BIOS/UEFI 使用 BCD/NVRAM
+  transaction，失败回滚并删除本次临时 BCD 条目。
+- 自删除：只有顶层全是程序文件的子目录才整棵删；混入用户文件时保留；
+  `Drivers`/`logs` 不再由自删除递归删，日志走「删除日志」。
+- 旧系统删除：排除 `rootIntact=false`/`siblingNew` 的交换中断回退副本。
+- 空盘：必须有磁盘序列号；diskpart 第一项 clean 前再次要求空盘；向导在
+  无序列号时提前停止。
+- 其它：跨 DPI 恢复选中子镜像；冷备武装后终止提示使用冷备专用文案；
+  WMI ShadowID 在查询 DeviceObject 前写强杀标记；删除后备系统扫描改后台。
+- 验证：`make check` 退出码 0（291 用例 / 2865 断言 / 0 失败）；check-docs/
+  check-brand/check-i18n 1299 键/check-widths/check-shell/check-versioninfo、
+  package/portable 双 smoke 全通过；救援载荷重建为 1.0.1.25。
+- 产品：`D:\芥子还原1.0.1.25.exe`，46,280,945 字节，SHA256
+  `FFD50E50213CEBE342DED9872A492779DA4B074657F8662A17EE332347531000`；
+  `dist\SysRecover-Portable-CLI.exe`，46,039,281 字节，SHA256
+  `F595A4FAE2A105D0DA06C87152609C41596E719E05F782D331902DBAA54A6B51`。
+- 未验：真实取消/覆盖/BCD 武装、自删除、旧系统中断副本、无序列号盘、
+  双显示器、Win7/PE；仅本地出包，未公开发布。
+
+## 1.0 RC5 UI 异步化：菜单快照、镜像列表、空盘/ISO 与返回旧系统（2026-12-02，内部 `1.0.1.24`）
+- 启动菜单：`ShowMoreMenu`/`RefreshBootMenuBtn` 改用后台 `BootMenuUiSnapshot`，
+  UI 线程不再同步跑 `bcdedit`/固定盘扫描；安装、删除、分区变化后失效刷新。
+- 镜像列表：`LoadWimImages` 改为独立后台 worker + 250ms 防抖 + 代次号；
+  加载中显示“正在读取镜像…”，主按钮保持禁用，晚到结果丢弃，加密口令框仍在 UI。
+- 空盘检测、ISO 目录扫描改用 `RunTask` 后台执行，完成后回 UI 打开向导/候选菜单。
+- 返回旧系统：确认后显示不可取消的忙碌窗，worker 执行 BCD 导出/落盘/契约，
+  窗口保持重绘；提交/失败边界不变。
+- 验证：`make check` 退出码 0（291 用例 / 2865 断言 / 0 失败）；新增
+  `tests/test_recovery_guards.py` 覆盖异步路径；check-docs/check-brand/
+  check-i18n 1292 键/check-widths/check-shell/check-versioninfo、package/
+  portable 双 smoke 全通过。
+- 产品：`D:\芥子还原1.0.1.24.exe`，46,262,649 字节，SHA256
+  `49A4CE6B29E5F5066E919C53493C1A8193D4499EEB29556D831512E2BA942E37`；
+  `dist\SysRecover-Portable-CLI.exe`，46,020,985 字节，SHA256
+  `97D78BFF256EF90D2FF6BE8D307DFF49CBACAC34AE02C7D5D373C48E86730D8D`。
+- 未验：真实慢 USB/网络镜像、双显示器拖动、返回旧系统忙碌窗/强杀、VM 引导
+  写入、Win7/PE；仅本地出包，未公开发布。
+
+## 1.0 RC5 复审遗留问题收口：自删、冷备取消、WMI、USB 与跨 DPI（2026-12-02，内部 `1.0.1.22`）
+- 自删除：只删除本程序拥有的可执行文件/运行库/语言皮肤/日志，保留目录内用户
+  文件；目录空时才移除。助手启动失败时明确提示，不再显示“已删除/将删除”。
+- 冷备份取消：任务写入后、武装启动入口前取消会清理本次契约；武装完成后取消
+  明确提示任务已保留、下次重启仍可能执行。
+- WMI 强杀残留：创建成功即写 `logs\wmi-shadow.pending`，正常删除后清除；
+  GUI 启动后置工作与下次 WMI 创建前按标记清理残留卷影。
+- USB 枚举：磁盘枚举带代次号，晚到结果丢弃；USB 开关改后台枚举，不再卡 UI。
+- 跨 DPI：新增 `ReloadSkinForDpi`，按新 DPI 重建控件树并恢复页签/路径/分区/
+  格式/ESP/静默/备注/状态；修复 Duilib `AttachDialog` 后 name hash 为 0 桶
+  导致 `FindControl` 全部失效（新增 `RefreshControlNames()`）。
+- 引导清理归属：只删带本程序生成头的 `menu.lst`、与本包资产一致的
+  `grldr/grldr.mbr`、含本项目载荷的 `ZJRESTORE`；第三方引导器保留；
+  `RemoveTree` 不再跟随目录联接下钻；救援脚本同步收紧。
+- 验证：`make check` 退出码 0（291 用例 / 2865 断言 / 0 失败）；新增
+  `tests/test_recovery_guards.py`；check-docs/check-brand/check-i18n 1281 键/
+  check-widths/check-shell/check-versioninfo、package/portable 双 smoke 全通过；
+  合成 192/96 DPI 截图存 `temp/evidence/dpi-reflow-20261202/`。
+- 产品：`D:\芥子还原1.0.1.22.exe`，46,252,205 字节，SHA256
+  `D3955A7B2E9F60FCE5DAE1DA32B5D1F774BE60D49057755EE801D73A75557557`；
+  `dist\SysRecover-Portable-CLI.exe`，46,010,541 字节，SHA256
+  `EFEEDF848A9A5AF3F41240FCA93E01C56226EAAA9DFBFF5DF7CCEDF4DF0154B9`。
+- 未验：真实自删除、冷备取消、WMI 强杀残留、双显示器拖动、第三方引导器/
+  目录联接、BIOS/UEFI 实机、Win7/PE；仅本地出包，未公开发布。
+
+## 1.0 RC5 安全复核整改：空盘身份、冷备份与路径索引（2026-12-02，内部 `1.0.1.21`）
+- 空盘向导：`PartInitPlan` 冻结磁盘型号/序列号/容量；真正清盘前和每个
+  diskpart 步骤前重新读取物理盘身份，首次写盘前还要求仍是空盘；编号变化、
+  掉线、身份不符或已出现分区时停止并提示重新打开向导，不按编号猜盘。
+- 冷备份采集：救援脚本改用 wimlib 支持的 `--config`（`[ExclusionList]`），
+  删除不受支持的 `--exclude=`；重建 initramfs。
+- 冷备份覆盖：GUI 在已有同名镜像时把警告并入原确认框；任务新增增量键
+  `backup_overwrite`，救援层只在用户明确同意时替换旧镜像，采集失败保留旧镜像，
+  未确认时遇到同名文件直接失败。
+- 冷备份暂存：检查 `OpLockGuard` 是否真正拿到全局锁；发现已有根契约/待执行任务
+  时拒绝暂存并给出路径，不再先全盘清理；BIOS/UEFI 武装前备份实际 BCD；
+  UEFI 挂载 ESP 后校验其属于本次目标磁盘。
+- 旧系统删除：`DeleteSwapLeftover` 按扫描时的卷序列号+文件 ID 复核 `~old` 代次，
+  发现换成新一代树时停止。
+- 路径/索引：路径一变先清空上一份镜像的可用态/子镜像索引/下拉，返回同一路径时
+  也重新读取，避免界面索引与实际镜像脱节。
+- 自删除：单文件版退出后补删原始 EXE；确认框列出程序目录和原始文件实际路径，
+  并明确目录内其他文件也会删除。文件夹版仍按“整个程序目录”删除，范围偏宽
+  的历史问题（R76-9）未完全消除。
+- 验证：`make check` 退出码 0（291 用例 / 2862 断言 / 0 失败）；新增
+  `tests/test_cold_backup_script.py`；check-docs/check-brand/check-i18n 1277 键/
+  check-widths/check-shell/check-versioninfo、package/portable 双 smoke 全通过。
+- 未验：真实空盘写盘、真实冷备重启采集/覆盖/取消、BIOS/UEFI 实机 BCD/ESP、
+  自删除、Win7/PE；仅本地出包，未公开发布。
+
+## 1.0 RC5 界面定稿：顶部/底部原图、按钮等高、搜索路径与高分屏菜单（2026-12-01，内部 `1.0.1.20`）
+- 顶部按用户提供的 `SeedRe正确的顶部无字.png` / `SeedRe正确的顶部无字缩小.png`
+  定稿：100% 用 876×70、>100% 用 1500×110 位图，清掉图内旧页签贴片；
+  `TopArt` 绘制背景，页签、版本号 `VersionLabel`、窗口按钮继续动态叠加；
+  移除旧矢量 `TopBar`/`SegHost`/`Band` 和 `TitleLabel`。
+- 第三步下方、状态栏上方加入用户提供的 `SeedRe下方装饰条.png`（1500×23），
+  由 `BottomArt` 缩放绘制；`package` 同步复制三张新皮肤图。
+- 「浏览系统镜像 B」与「开始还原 E」统一为 72 设计高、28 号字、同圆角/白底/
+  投影；删除主按钮的 `textdy=-7`，新增几何/字号回归。
+- 搜索镜像路径修复：`imgsearch::AppendSubdirs` 改用 `common/pathutil::JoinPath`，
+  `D:\` 不再拼成 `D:\\`；新增 `pathutil_join_path_never_doubles_separator` 单测。
+- 「更多功能」菜单改 `MF_OWNERDRAW` 自绘：字体 24×scale.font、行高 40×scale.y、
+  勾选/禁用/分隔线/悬停全部按 DPI 缩放；`tests/test_menu_text.py` 解析新 `add(...)`。
+- 验证：`make check` 退出码 0（291 用例 / 2857 断言 / 0 失败）；`test_main_skin`
+  6 项、`test_menu_text` 6 项、`test_backup_completed_dialog` 2 项通过；
+  check-docs/check-brand/check-i18n 1263 键/check-widths/check-shell/
+  check-versioninfo、package/portable 双 smoke 全通过。
+- 产品：`D:\芥子还原1.0.1.20.exe`，46,205,645 字节，SHA256
+  `AFB9E00F0E29119AE253268A40EDED446CB4F60B5E80D32CE13DDB51F7F9F1FA`；
+  `dist\SysRecover-Portable-CLI.exe`，45,963,981 字节，SHA256
+  `FE9EDF63890444B0CB0C42BB98361B28637A6B520C4153925A24FDD1CFF4D62F`。
+- 未验：200% 实机菜单点击、跨 DPI 显示器移动、Win7/PE；仅本地出包，未公开发布。
+
+## 1.0 RC5 自适应等待：条件就绪即走（2026-12-01，内部 `1.0.1.19`）
+- 新增 `common/wait.{h,cpp}`：`WaitUntil`（条件轮询 + 指数退避，条件满足立即
+  返回）、`BackoffSleep`、`WaitServiceState`。不再用固定睡眠猜设备何时就绪。
+- VSS：`WaitState` 从固定 250ms 轮询改为 10→250ms 条件轮询；服务启动后的
+  固定 800ms 与重启后的固定 1200ms 改为 VSS COM 就绪探针
+  （Create/InitializeForBackup/SetContext，20→250ms，3 秒上限，就绪即走）。
+- EA 写/读重试 200ms → 50→400ms 退避；单文件缓存锁 50ms → 20→200ms 退避；
+  ESP 挂载重试 300/700ms → 200→800ms 退避。
+- 全仓固定 `Sleep` 从 9 处降到 2 处，且只剩 GUI 消息泵的 15/20ms 节奏等待；
+  其余是 `wait.cpp` 的退避实现。`WaitState`/`WaitAsync`/进程等待的 10–300 秒
+  是上限 deadline，不是固定睡眠。
+- `vssprobe --ensure` 可单独验证热备前置检查与 COM 就绪探针。
+- 验证：`make check` 退出码 0（290 用例 / 2852 断言 / 0 失败）；`vssprobe`
+  四种 COM + WMI 成功；`vssprobe --ensure` 通过（服务启动/COM 就绪在同一秒内
+  完成，没有固定 800ms/1200ms 等待）；check-docs/check-brand/
+  check-i18n 1263 键/check-widths/check-shell/check-versioninfo、
+  package/portable 双 smoke 全通过。
+- 产品：`D:\芥子还原1.0.1.19.exe`，45,988,819 字节，SHA256
+  `233A45A857B0894E145370FA25C2F9E5EA98CB00F1C713CAE067F8B878E384C0`；
+  `dist\SysRecover-Portable-CLI.exe`，45,747,155 字节，SHA256
+  `1DD2F8C6AEB633AD2B1E0E4320AB9B88BD7CCF80A8AEEB8B913467866059F271`。
+- 未验：真实慢盘/刚建分区/第三方 VSS 环境下的等待耗时；GUI 真机点击。
+  仅本地出包，未公开发布。
+
+## 1.0 RC5 VSS 现场诊断与 WMI 兼容回退（2026-12-01，内部 `1.0.1.18`）
+- 热备开始记录轻量 VSS 环境：特权、VSS/swprv 状态与启动类型、卷身份、
+  provider 注册表、VssAccessControl、组件版本、过滤驱动。
+- 失败时一次性写完整报告：`vssadmin list providers/writers/shadowstorage/
+  shadows`、`fltmc filters/instances`、Application 的 VSS 事件、System 的
+  volsnap 事件、5 项备份特权、swprv/vssapi/vssvc/volsnap/vsswmi 版本。
+  所有外部命令带超时，诊断不会把备份线程或支持包线程挂死。
+- 新增 CLI `vssdiag [--source <盘符根或目录>]`：不用跑完整备份即可输出上述
+  报告；`support` 诊断包自动带 `vss-diagnostics.txt`。失败提示明确说明
+  “VSS 诊断已写入日志；反馈时请附上完整日志包”。
+- 兼容回退：COM 四种组合都失败后，自动尝试 WMI `Win32_ShadowCopy.Create`
+  （ClientAccessible，默认 provider，在 WMI/系统提供程序进程里创建），
+  成功后日志记录实际 ProviderID/DeviceObject 并继续用该影子卷备份；
+  结束时 RAII 删除（WMI Delete，失败再 `vssadmin delete`）。`vssprobe`
+  同步显示 WMI 结果。
+- 验证：`make check` 退出码 0（289 用例 / 2848 断言 / 0 失败）；
+  `vssdiag` 本机 3.0 秒输出 22.9KB；`vssprobe` 四种 COM 组合 + WMI 全部成功；
+  check-docs/check-brand/check-i18n 1263 键/check-widths/check-shell/
+  check-versioninfo、package/portable 双 smoke 全通过。
+- 未验：真实第三方 VSS/WMI 故障机、Win7/PE；WMI 服务不可用或调用挂起时回退
+  仍会失败（诊断记录 WMI 错误），未做故障注入。仅本地出包，未公开发布。
+
+## 1.0 RC5 删除「用于还原」与 VSS 快照失败恢复（2026-12-01，内部 `1.0.1.17`）
+- 备份完成弹窗按用户定稿只保留「确定 / 打开镜像位置」：删除「用于还原」按钮、
+  切页/载入/状态提示分支及对应死译文键。刚备份完马上还原是多此一举，需要还原时
+  用户自行在还原页选镜像；新增 `tests/test_backup_completed_dialog.py` 防回归。
+- 修复现场热备后续尝试一直被 `0x80042316` 挡住：VSS 卷影集已开始但早期失败时，
+  旧实现只 `Release` 不 `AbortBackup`，残留的“进行中”状态使 writerless/默认
+  provider 组合全部失败。现在未完成卷影集显式 `AbortBackup()`（已加入卷时再
+  `DeleteSnapshots`），并去掉对同一对象 `Sleep(5000)` 的无意义重试。
+- 首个真实错误（现场为 `AddToSnapshotSet 0x8004230F`）优先展示，不再被后续
+  `StartSnapshotSet 0x80042316` 覆盖；`0x8004230F/0x80042316/0x80042306/
+  0x80070005` 给出中文可操作提示。失败时把 `vssadmin list providers` /
+  `list writers` 摘要写进日志，方便下次现场定位。
+- 服务由本程序拉起时，失败后重启一次 VSS/swprv 清除残留状态并加 800ms 初始化
+  等待；原本在运行的服务不自动重启。「终止并退出」在 VSS 组合与重启之间检查，
+  用户终止后不再继续尝试。
+- 对齐成熟请求者的两处差异：`AddToSnapshotSet` 改传盘符根/挂载点（如 `C:\`，
+  与 wimlib 一致），不再只传卷 GUID 路径；VSS 前显式启用 SeBackupPrivilege/
+  SeRestorePrivilege（wimlib 在 global_init 里启用，而本程序 WimEngine 在快照
+  之后才构造；Dism++ 等请求者也先启用）。这两处用于解释“Dism++ 能备份、我们失败”。
+- 验证：`make check` 退出码 0（289 用例 / 2848 断言 / 0 失败）；check-docs/
+  check-brand/check-i18n（1260 键）/check-widths（0 WARN）/check-shell/
+  check-versioninfo 全通过；救援载荷重建为 1.0.1.17；本机 `vssprobe --source C:/`
+  四种组合全部成功，连续创建无 0x80042316。
+- 产品：`D:\芥子还原1.0.1.17.exe`，45,911,003 字节，SHA256
+  `3A7390A5735E563218EB81B2038BF3D213CAF8B9598248904F2FF073A1929377`；
+  `dist\SysRecover-Portable-CLI.exe`，45,669,339 字节，SHA256
+  `6DD3FDDF6E0B728BEEB74E362B0F3A491B53BCFDEE01FFDDCE02F510AB8A36C0`。
+- 未验：现场第三方 VSS 软件、Win7/PE、用户原机重试；本机编译与单测通过不代表
+  现场已修复。仅本地出包，未公开发布。
+
+## 1.0 RC5 多空盘选择与「用于还原」引导（2026-12-01，内部 `1.0.1.15`）
+- 多块空硬盘不再只提示“保留一块后重试”：新增选择对话框，列出磁盘号、型号、
+  容量、已初始化/RAW 状态；选中后继续原来的分区向导，取消/ESC 不写盘。
+- 备份完成弹窗点「用于还原」后：回填刚备份的镜像路径、切到还原页、状态栏提示
+  “请确认目标分区，然后点「开始还原」”；路径为空或镜像不可读时明确告警。
+  只选镜像，不自动开始还原；新增日志记录 choice/output/imageOk。
+- 新增方案调研 `docs/46-秒级备份还原方案调研与策划.md`：论坛 VSS 卷影是
+  同机同盘同卷的秒级写时复制回滚点，不能替代 WIM/ESD，也不能在 Linux 救援层
+  执行；本产品秒级还原仍走“暂存解压 + 救援层改名交换”，未新增 VSS 入口。
+- 验证：`make check` 退出码 0（288 用例 / 2841 断言 / 0 失败）；check-docs/
+  check-brand/check-i18n（1259 键）/check-widths（0 WARN）/check-shell/
+  check-versioninfo 全通过；救援载荷重建为 1.0.1.15；`portable` 的 GUI/CLI
+  smoke-portable、bootstrap-safety、SHA256、dist-check、icons（15 exe）通过。
+- 产品：`D:\芥子还原1.0.1.15.exe`，45,884,138 字节，SHA256
+  `F46FE9D1EBD9D9C9F97CA482807EF048AD204FEBD748BC381B2AD7B6D653B3F2`；
+  `dist\SysRecover-Portable-CLI.exe`，45,642,474 字节，SHA256
+  `E727E436E2D114BE5DCA1540235FED53372597ABCE095769CA2A16D5624B23EB`。
+- 未验：真实 PE 多空盘、用户手动完整备份后点「用于还原」、Win7/PE 的 VSS
+  依赖与耗时；仅本地出包，未公开发布。
+
+## 1.0 RC5 主界面最终定稿与灰边修复（2026-11-30，内部 `1.0.1.14`）
+- 界面按用户最终图 `SeedRe改完最终.png` 重排：100% 为 **874×520**，200% 保持
+  **1500×844**；标题栏、三步卡片、第二步列宽/居中、第三步按钮与状态栏逐项对齐。
+- 去掉“把整张 1500×844 截图当背景”的旧图集路径，改为矢量卡片/回纹装饰带 +
+  从 2047×1152 原图缩小的透明标题印章层 `skin/title-logo.png`。标题、页签、
+  卡片右侧和底部不再出现图集压缩残留的灰边。
+- 第三步「开始还原」改用与「浏览系统镜像」同款白底按钮，未启用时灰字；
+  「异机还原」「安装到启动」从第三步移除，收进「更多功能>>」菜单，状态和
+  原有安装流程保持不变。
+- 验证：`make check` 退出码 0（288 用例 / 2841 断言 / 0 失败）；`check-docs`、
+  `check-brand`、`check-i18n` 1248 键、`check-widths` 0 WARN、主皮肤 5 项、
+  菜单 6 项、`check-shell` 通过；`portable` 的 smoke-portable、bootstrap-safety、
+  SHA256、dist-check、icons（15 exe）通过。
+- 产品：`D:\芥子还原1.0.1.14.exe`，45,879,572 字节，SHA256
+  `C55528372BC59195635BB53F8682C9C3B6C12073F22BBFE2E91CEB6FCADE1186`；
+  `dist\SysRecover-Portable-CLI.exe`，45,637,908 字节，SHA256
+  `038F4B65A43E78999AD328566B294B13D94AB3ADE6D6FC0CFE8A18BDC4B04DB4`。
+- 未验：真实 100% 本机鼠标逐项点击、200% 实机显示、Win7/PE 实机、
+  跨 DPI 显示器移动；单文件 GUI 已启动并写入启动日志，未做人工操作验收。
+
+## 1.0 RC5 进度反馈、启动提速与界面细节（2026-11-30，内部 `1.0.1.12`）
+- 界面：修正皮肤 XML 的 `>` 误当标签结尾，导致 `文件>系统` / `更多功能M>>` 后面的
+  `fontsize`/`iconsize`/`textoffset` 未缩放；磁盘型号/卷标字号小一号；快捷键字母与
+  正文留出空隙；加载镜像后隐藏“（加载镜像后显示）”，不再压住子镜像下拉。
+- 启动：日志归纳、`RefreshBootMenuBtn` 等移到首帧之后；窗口显示后先 `UpdateWindow`
+  再跑残留扫描；`RefreshBootMenuBtn` 复用后台分区表，不再同步枚举物理盘。
+- 进度：新增通用后台任务框架，打包/解包、搜索镜像、导出驱动改用 worker + 进度
+  （搜索用脉冲进度）；诊断包、启动菜单扫描/整理/修复/移除、冷备份、一键重试也补上
+  进度/阶段提示；打包/解包/导出支持取消。
+- 仍待处理：`ShowMoreMenu` 打开时的旧系统扫描、`LoadWimImages` 读镜像、返回旧系统
+  `StageReturnOld`、USB 显示切换、分区向导和 ISO 扫描仍在 UI 线程，未逐项改完。
+- 验证：`make check` 退出码 0，288 用例 / 2839 断言 / 0 失败；`check-docs`、`check-brand`、
+  `check-i18n` 1244 键、`check-widths`、`check-shell` 通过；`package`/`portable`、
+  两个单文件 smoke、SHA256、dist-check、icons 通过。
+- 产品：`D:\芥子还原1.0.1.12.exe`，45,848,176 字节，SHA256
+  `CA8931C5EAE0051741496CFE06E88D7025ED49056C8DFEF568EBA346392E7926`；
+  `dist\SysRecover-Portable-CLI.exe`，45,606,512 字节，SHA256
+  `8EEC15385AE7C0E3D9798AB0D310485AE5DB16F237BAC349FFB25D387871FE1E`。
+- 未验：真实 GUI 点击新进度条、取消路径、慢速 USB/光驱搜索、跨 DPI 显示器移动、
+  Win7/PE 实机；单文件冷启动仍受外层解压/杀软扫描影响。
+
+## 1.0 RC5 主界面 DPI 自适应（2026-11-30，内部 `1.0.1.9`）
+- 用户实测改定：100% 显示下约 **960×540** 最合适，200% 下保持 **1500×844**；
+  不再把 1500×844 当作固定物理尺寸。中间 DPI 线性过渡，工作区不足时自动收敛。
+- 实现：启动时按光标所在显示器有效 DPI 选比例；主皮肤 XML 的设计坐标/字号、
+  自绘控件、字体、装饰图集和点击区域统一缩放。200% 仍按原设计 1:1 绘制。
+- 验证：`make check` 288 用例 / 2839 断言 / 0 失败；`check-docs`、`check-brand`、
+  `check-i18n` 1238 键、`check-widths`、主皮肤 5 项、菜单 6 项、文档导航 11 项、
+  `check-shell` 均通过；960 宽临时缩放截图和 125% 实机截图布局正常。
+- 产品：`D:\芥子还原1.0.1.9.exe`，45,828,780 字节，SHA256
+  `C3FEAD40ECDEEF905FAAE9C228F96186523832256DD50BE0CC64CAEACA9ACAB4`；
+  `dist\SysRecover-Portable-CLI.exe`，45,587,116 字节，SHA256
+  `FBDD8D627AE372771A0895A8D02122BEF96B3FBC86E116F76A5A6E884A6E47B3`。
+- 未验：真实 100% 本机点击、跨不同 DPI 显示器移动、低分辨率工作区及 Win7/PE；
+  两个单文件均小于 50,000,000 字节，仅本地出包，未公开发布。
+
+## 1.0 RC5 品牌定稿「芥子还原」与 1.0.1.8 交付（2026-11-30，内部 `1.0.1.8`）
+- 用户定稿：对外产品名 **芥子还原**；`SeedRe` 作为项目名/英文名，不再把
+  「芥子归元SeedRe」作为当前产品名。发布文件名前缀为 `芥子还原`。
+- 从旧工作区迁移仍有用内容：`.agents/skills/*`、缺失的历史验收 evidence；
+  新版代码/文档以本目录为准，旧目录保留为归档，不再作为主目录。
+- 1.0.1.8 包含 2026-11-29 的主界面 1500×844 原稿复刻、DPI 感知修正、
+  冷备份/冷备份并重启入口及 `action=backup` 契约；详细实施见 docs/41 §42–§45。
+- 迁移：从旧目录补 `.agents/skills/*` 与缺失的历史 evidence；用户决定不复制旧
+  `.git`（386MB 历史），`capture-workspace.ps1` 增加无 `.git` 的直接枚举回退。
+  旧目录保留为归档，新目录 `SeedRe` 为基线。
+- 验证：x64/x86 `check` 均通过（287 用例 / 2834 断言 / 0 失败）；`check-docs` PASS；
+  `check-i18n` 1238 键、`check-widths` 0 WARN、菜单/主皮肤/文档导航检查通过；
+  initramfs 重建为 `1.0.1.8`；`portable` 的 smoke-portable、bootstrap-safety、
+  SHA256、dist-check、icons（15 exe）全部通过。
+- 产品：`D:\芥子还原1.0.1.8.exe`，45,805,445 字节，SHA256
+  `A587C92C3B5135CA3E689C595B15AE3919BAABFAE4CC722F5E966024961E0582`；
+  `dist\SysRecover-Portable-CLI.exe`，45,563,781 字节，SHA256
+  `C2BBF7F48F4F405AE8C57DD5D3686BBD5B3EF8119891C96628A47DDE6CAAE0B3`。
+- 未验：真实 GUI 点击、冷备份并重启全链（BIOS/UEFI）、PE 冷备实机、
+  Win7/Win10/x86 实机、取消/断电/目标空间不足。仅本地出包，未公开发布。
+
+## 1.0 RC5 更名「芥子归元SeedRe」（2026-11-28，内部 `1.0.1.7`）
+- 用户定稿：产品名改为「芥子归元SeedRe」，英文名 `SeedRe`，发布文件名前缀同步为
+  `芥子归元SeedRe`；窗口标题、GUI/CLI 文案、皮肤/主题、VERSIONINFO 的
+  `ProductName`/`FileDescription`、README 与当前规范文档同步。
+- 保留技术标识：`SysRecover.exe` / `SysRecoverUI.exe`、`ZJRESTORE`、
+  `NineRestore.txt`、`_zjresy`、`zjre=1`；开机启动菜单名仍为 `NineRestore`
+  （兼容标识，升级不丢失旧菜单）。
+- 验证：x64/x86 编译通过；`build/tests.exe` 287 用例 / 2834 断言 / 0 失败；
+  `check-i18n` 1233 键、`check-widths`、`test_version`、`test_menu_text`、
+  `check-brand`、`check-dist`、`check-versioninfo`、GUI/CLI 单文件 smoke 通过
+  （version=1.0.1.7）；两个 GUI 程序中已确认新品牌字符串。
+- 产品：`D:\芥子归元SeedRe1.0.1.7.exe`，44,617,185 字节，SHA256
+  `78772A405B1B887AFDA1F59016F7F9A5608483A1F86E9B7EBD299F5335164698`；
+  `dist\SysRecover-Portable-CLI.exe`，44,375,521 字节，SHA256
+  `86F84A17FFE5DD5B5DC85F7B8203E6E5F1EBB0D4501B49EEA7A95F82C94D53D1`。
+- 未验：真实 GUI 点击、启动菜单名称仍为 NineRestore 的兼容呈现、冷备份重启全链、
+  旧系统删除进度/失败重试及 Win7/Win10/x86 实机；`check-docs` 仍因缺失
+  `.agents/skills/*` 与历史证据失败。
+
+## 1.0 RC5 拆分自删除与后备恢复系统（2026-11-28，内部 `1.0.1.6`）
+- 用户定稿：「更多功能」中的「自删除」拆成两个独立入口：
+  `自删除本程序…` 与 `删除后备恢复系统…`；后者删除保留的旧系统 `~old`，
+  不影响 `~new`、`.zj-rollback` 归档或用户镜像。
+- `自删除本程序…` 的确认弹窗新增两个可勾选项：
+  - `删除引导菜单`：删除启动菜单/固件启动项，并清理救援层文件；
+  - `删除后备恢复系统（保留的旧系统）`：删除所有 `~old`。
+  两项默认不勾选；不存在时置灰。引导菜单清理失败或旧系统删除不完整时，
+  中止自删除并提示重试，避免留下指向缺失程序的启动项。
+- 同步 `skin/confirm.xml`、`CConfirmDlg`、菜单文案、`tests/test_menu_text.py`、
+  `tools/i18n-en.py`、`lang/en.lang`、`docs/ui-design.md`、`AGENTS.md`。
+- 验证：x64/x86 编译通过；`build/tests.exe` 287 用例 / 2834 断言 / 0 失败；
+  `check-i18n` 1233 键、`check-widths`、`test_version`、`test_menu_text`、
+  `check-brand`、`check-dist`、`check-versioninfo` 通过；GUI/CLI 单文件 smoke
+  均 PASS（version=1.0.1.6）。
+- 产品：`D:\芥子还原1.0.1.6.exe`，44,616,998 字节，SHA256
+  `35F55F8E6D5570F234DCF84E68321DFDE84BE1C116B2A71143D81C5E27393CC9`；
+  `dist\SysRecover-Portable-CLI.exe`，44,375,334 字节，SHA256
+  `8D1A8519DC3F3739EE8568E0FCAA94C1FD002CB5D0336FDA036FC812D3FE2A3B`。
+- 未验：真实 GUI 点击、旧系统删除进度/失败重试、引导菜单清理后的再次启动、
+  冷备份重启全链及 Win7/Win10/x86 实机；`check-docs` 仍因缺失
+  `.agents/skills/*` 与历史证据失败。
+
+## 1.0 RC5 统一「自删除」文案（2026-11-28，内部 `1.0.1.5`）
+- 用户定稿：因自删除只有一个，「更多功能」菜单项
+  「最强自删（删除程序目录，保留系统）…」改为
+  「自删除（删除程序目录，保留系统）…」；确认框标题与退出提示中的同一词同步，
+  其他文字不变。
+- 同步：`tools/i18n-en.py`、`lang/en.lang`、`tests/test_menu_text.py`、
+  `docs/ui-design.md`、`AGENTS.md`；内部函数名与 `strongest` 标志不改。
+- 验证：x64/x86 编译通过；`build/tests.exe` 287 用例 / 2834 断言 / 0 失败；
+  `check-i18n` 1220 键、`check-widths`、`test_version`、`test_menu_text`、
+  `check-brand`、`check-dist`、`check-versioninfo` 通过；GUI/CLI 单文件 smoke
+  均 PASS（version=1.0.1.5）。
+- 产品：`D:\芥子还原1.0.1.5.exe`，44,610,618 字节，SHA256
+  `A6B09AB42FF8F49EF4276EEF71817CF5A663326566C8B7F2B30FC14FB7832DD4`；
+  `dist\SysRecover-Portable-CLI.exe`，44,368,954 字节，SHA256
+  `B0102093CDD73AD87C27F4452EECA6D96A7ECB4424C53A9DD51BB53DEC2FC0D5`。
+- 未验/阻塞：同 1.0.1.4；真实 GUI 点击与冷备份重启全链未验，`check-docs` 仍因
+  工作区缺失 `.agents/skills/*` 与历史证据失败。
+
+## 1.0 RC5 更名「芥子还原」并新增冷备份（2026-11-28，内部 `1.0.1.4`）
+- 更名：对外中文名改为「芥子还原」，发布文件名前缀同步；`SysRecover.exe` /
+  `SysRecoverUI.exe`、`ZJRESTORE`、`NineRestore.txt`、`_zjresy`、`zjre=1` 等技术
+  标识保留，启动菜单名仍为兼容标识 `NineRestore`。右下角「反馈」链接改为
+  `https://bbs.wuyou.net/forum.php?mod=viewthread&tid=454827`；随包主题
+  `resources/themes/default/main/main.xml` 的旧标题同步替换。
+- PE/离线卷冷备份：备份页「更多功能>>」新增“冷备份（PE/离线卷，不创建 VSS
+  快照）”，复用既有 `--no-snapshot`；运行中的系统盘在 GUI 被拒绝并提示改用
+  重启冷备份，避免把脏卷写成镜像。
+- 重启冷备份：新增“冷备份并重启（内置救援层）…”，写 `action=backup` 契约并
+  武装一次性救援启动项；Linux 救援层只读挂载源卷，按分区 GUID 或精确
+  偏移/大小定位目标分区，用 `wimlib-imagex capture` 写 `.zjtmp` 后原子改名。
+  首版不支持加密 `.zje` 与 ESP 合并，GUI 明确拒绝而不是静默忽略。
+- 契约增量：`image_part_offset` / `image_part_size` / `backup_compress` /
+  `backup_name` / `backup_esp`；`contract_version=1` 不变。
+- 验证：x64/x86 全量编译通过；`build/tests.exe` 287 用例 / 2834 断言 / 0 失败；
+  `check-i18n` 1220 键、`check-widths`、`check-brand`、`check-shell
+  --payload-only`、`check-icons`、`test_version`、`test_menu_text`、`check-dist`、
+  `check-versioninfo` 通过；GUI/CLI 单文件 smoke 均 PASS（version=1.0.1.4）。
+- 产品：`D:\芥子还原1.0.1.4.exe`，44,610,756 字节，SHA256
+  `118BF200FF356DB47BDDEF1B24073962D4071060A15F4239CF91A85B677E5502`；
+  `dist\SysRecover-Portable-CLI.exe`，44,369,092 字节，SHA256
+  `7D0F97F09D8CD78A9F22264E62B008F2861F9DE44EC5A62048610847714430C2`。
+- 未验：GUI 真机点击、BIOS/UEFI 冷备份重启全链、PE 冷备实机、目标分区空间
+  不足、断电/取消、ESP 合并与加密冷备；Win7/Win10/x86 实机仍未验。
+- 阻塞：`make package` 收尾的 `check-docs --strict-dist` 仍因工作区缺失
+  `.agents/skills/*` 与历史 `temp/evidence/...` 引用失败，不是本轮代码引入；
+  本轮用同一打包/封装命令手动完成产物与分发校验，未宣称完整发布门禁通过。
+
+## 1.0 RC5 修复运行中系统热备的 VSS provider 选择（2026-11-28，内部 `1.0.1.2`）
+- 修复：Windows 热备不再只依赖 wimlib 内置的 `AddToSnapshotSet(..., GUID_NULL)`。
+  新增自有 `vss::Snapshot` 请求器：Microsoft provider 优先、默认 provider 回退；
+  writer-aware 优先、writerless 回退；Win8+ 使用
+  `RPC_C_IMP_LEVEL_IMPERSONATE` + `EOAC_STATIC_CLOAKING`，Win7 使用
+  `RPC_C_IMP_LEVEL_IDENTIFY` + `EOAC_NONE`。创建成功后把
+  `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\` 映射为源目录，wimlib 只读
+  shadow path（`WIMLIB_ADD_FLAG_SNAPSHOT` 不再由产品热备使用）。
+- 诊断：CLI 新增 `vssprobe [--source <盘符根或目录>]`，尝试四种组合并输出
+  `vssadmin list providers/writers`；新增 shadow path 纯映射单元测试。
+- 验证：本机 Win11 管理员下 C:/、D:/ 四种组合全部成功；实际
+  `backup --snapshot`、`--append`、`--no-snapshot` 均成功，`verify` 通过；
+  `build/tests.exe` 286 用例 / 2821 断言 / 0 失败；x64/x86 编译通过；
+  i18n 1187 键、宽度/分层/配置/密钥/品牌检查通过。
+- 产品：`D:\九转还原1.0.1.2.exe`，44,583,739 字节，SHA256
+  `5D413F9D6C9A9C6169E3A72464CDBA5E3529A2CA6A1CEFDCAFCF106EEA92392B`；
+  `dist\SysRecover-Portable-CLI.exe`，44,342,075 字节，SHA256
+  `09E8B35EEE33E485142EEF6DF4A08968D4392524B5167D71647A35AF62505AAE`。
+- 未验：失败机（第三方 VSS provider）、Win7/Win10/x86 实机、GUI 真机未验；
+  `make package` 在组装完成后被工作区缺失的 `.agents/skills/*` 与历史
+  `temp/evidence/...` 引用阻塞，`check-docs` 未通过；其余 `check-dist`、
+  `check-icons`、`smoke-cli`、portable smoke 均通过。
 
 ## 1.0 RC5 移除第三方装机脚本目录名诊断项（2026-11-22，内部 `1.0.1.1`）
 - 用户确认该名称未参与本程序工作后要求清除。全仓检索结论：没有该第三方的

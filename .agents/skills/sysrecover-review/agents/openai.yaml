@@ -1,0 +1,4 @@
+interface:
+  display_name: "还原双轴代码审查"
+  short_description: "同时审查安全规范与用户需求，覆盖提交、暂存和未提交新增文件"
+  default_prompt: "使用 $sysrecover-review 审查本次改动，分别报告安全规范和需求符合性。"

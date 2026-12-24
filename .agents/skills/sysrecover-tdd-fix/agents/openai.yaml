@@ -1,0 +1,4 @@
+interface:
+  display_name: "还原测试驱动修复"
+  short_description: "针对已授权的还原问题补真实回归，以小步修复减少重复手动验收"
+  default_prompt: "使用 $sysrecover-tdd-fix 修复已确认的问题，先建立能抓住原故障的回归。"

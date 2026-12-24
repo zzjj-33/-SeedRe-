@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="540,202" caption="0,0,0,54" roundcorner="18,18" mininfo="540,202">
+  <Font id="1" name="Microsoft YaHei UI" size="14" />
+  <VerticalLayout bkcolor="#FF9BAABC" inset="1,1,1,1">
+    <VerticalLayout name="Panel" bkcolor="#FFFFFFFF" inset="1,1,1,1">
+      <VerticalLayout name="Content">
+        <Control name="TopBarBg" float="true" pos="0,0,536,54" bkcolor="#FFFFFFFF" mouse="false" />
+        <Control name="ButtonArea" float="true" pos="0,130,536,198" bkcolor="#FFF3F6FA" mouse="false" />
+        <SkinLabel name="DlgTitle" float="true" pos="24,14,475,48" text="确认恢复" fontsize="20" bold="true" color="#FF152237" />
+        <WinBtn name="DlgClose" float="true" pos="486,4,528,40" glyph="close" />
+        <SkinLabel name="DlgMsg1" float="true" pos="24,60,512,84" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg2" float="true" pos="24,84,512,108" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg3" float="true" pos="24,108,512,132" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg4" float="true" pos="24,132,512,156" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg5" float="true" pos="24,156,512,180" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg6" float="true" pos="24,180,512,204" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg7" float="true" pos="24,204,512,228" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg8" float="true" pos="24,228,512,252" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg9" float="true" pos="24,252,512,276" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg10" float="true" pos="24,276,512,300" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg11" float="true" pos="24,300,512,324" fontsize="14" color="#FF34455D" visible="false" />
+        <SkinLabel name="DlgMsg12" float="true" pos="24,324,512,348" fontsize="14" color="#FF34455D" visible="false" />
+        <GlyphCheck name="ChkReuse" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkOldReminder" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkFmtA" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkFmtB" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkKeepOld" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkRename" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkDelBootMenu" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <GlyphCheck name="ChkDelOldSystem" float="true" pos="24,108,512,138" fontsize="14" boxsize="17" visible="false" />
+        <SkinButton name="BtnExit" float="true" pos="186,142,342,180" text="取消" fontsize="14" />
+        <SkinButton name="BtnReboot" float="true" pos="354,142,510,180" text="恢复后重启" fontsize="14" />
+        <SkinButton name="BtnMid" float="true" pos="0,0,1,1" fontsize="14" visible="false" />
+        <SkinButton name="BtnMore" float="true" pos="0,0,1,1" fontsize="14" visible="false" />
+      </VerticalLayout>
+    </VerticalLayout>
+  </VerticalLayout>
+</Window>

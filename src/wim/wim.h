@@ -1,0 +1,131 @@
+#pragma once
+// WIM 引擎：直接链接 libwim（LGPLv3），不调 exe、不解析文本。
+// wimlib.h 不向外泄漏（前置声明 WIMStruct），见 AGENTS.md §8。
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+struct WIMStruct;
+
+namespace seedrecover {
+
+struct ImageDesc {
+    int index = 0;  // 1-based
+    std::wstring name;
+    std::wstring description;             // 描述（可能为空）
+    unsigned long long sizeBytes = 0;     // **实际占用** = TOTALBYTES − HARDLINKBYTES（PIT-073）
+    unsigned long long creationTime = 0;  // FILETIME(UTC)，0 = 未知
+    // WIM 元数据 <WINDOWS><ARCH>：0=x86、5=ARM、6=IA64、9=x64、12=ARM64。
+    // -1 = 元数据没有该字段（本程序 Capture 生成的镜像通常如此，不能用默认 0 猜 x86）。
+    int arch = -1;
+    // <WINDOWS><VERSION><MAJOR>/<MINOR>；0 = 未知。
+    int osMajor = 0;
+    int osMinor = 0;
+};
+
+// 进度回调：percent 0-100，stage 为阶段文本；返回 true 表示取消。
+using ProgressFn = std::function<bool(int, const std::string&)>;
+
+class WimEngine {
+public:
+    // WIMLIB_ERR_SET_REPARSE_DATA（wimlib.h 不向上层泄漏）。
+    static constexpr int kWimSetReparseData = 58;
+    WimEngine();
+    ~WimEngine();
+    WimEngine(const WimEngine&) = delete;
+    WimEngine& operator=(const WimEngine&) = delete;
+
+    bool ok() const { return inited_; }
+
+    // compress: "fast"(XPRESS) | "maximum"(LZX) | "recovery"(LZMS+solid)
+    // snapshot=true 时做 VSS 快照（热备系统盘用）。
+    // configFile: WimScript.ini 风格排除配置（空=无排除；热备必须给，否则易失文件导致 rc=88）。
+    int Capture(const std::wstring& source, const std::wstring& imagePath,
+                const std::string& compress, const std::wstring& name,
+                bool snapshot, const std::wstring& configFile,
+                ProgressFn progress,
+                std::vector<std::wstring>* skipped = nullptr);
+    // desc 非空时给新子镜像写 <DESCRIPTION>（ESP 并入用 name="ESP" + 注释）。
+    // 原子性：追加在**目标文件内**进行（wimlib_overwrite），调用方如需"ESP 失败
+    // 不损坏主镜像"要自己走中转文件（见 ops.cpp::RunBackup 的 .stage 流程）。
+    int Append(const std::wstring& source, const std::wstring& imagePath,
+               const std::string& compress, const std::wstring& name,
+               bool snapshot, const std::wstring& configFile,
+               ProgressFn progress, const std::wstring& desc = L"",
+               std::vector<std::wstring>* skipped = nullptr);
+    int Apply(const std::wstring& imagePath, int index,
+              const std::wstring& target, ProgressFn progress);
+    // progress：校验进度（wimlib VERIFY_STREAMS 有真实字节数；不给回调也行）。
+    int Verify(const std::wstring& imagePath, ProgressFn progress = {});
+    // 可用性**快检**（秒级；还原暂存前必做、备份写出后也必做）：能打开 + 没有
+    // "写入未完成"标记 + 至少一个子镜像（防 PIT-057 的"半截镜像"黑屏）。
+    // ⚠️ 不做全文件校验（PIT-106）：大镜像全量扫描要十几分钟，用户无法忍受；
+    // 需要全量校验请显式调 Verify（--verify / verify 命令）。
+    // 返回 0=可用；非 0=不可用（why 填原因，UTF-16）。
+    int Probe(const std::wstring& imagePath, std::wstring& why);
+    // H4（1.0）：**快速结构预检**（毫秒级，只读头部/资源表/元数据 XML，
+    // 不读文件数据、不做块级校验）。只拦"不完整/被截断/拷贝中断"：
+    //   头魔数+版本、XML 可解析且子镜像数与头一致、资源表 offset+size 不越界、
+    //   完整性表存在性。**不保证内容正确** —— 块级损坏只有 Verify 能发现。
+    // 返回 0=通过；非 0=不通过（why 填原因，UTF-16）。
+    int QuickPrecheck(const std::wstring& imagePath, std::wstring& why);
+    int ListImages(const std::wstring& imagePath,
+                   std::vector<ImageDesc>& out);
+    // 取某个子镜像的**未压缩**内容大小（字节）—— 还原前空间预检（P1）用。
+    // 返回：0 成功；非 0 = wimlib 错误码（调用方自行决定是否阻断）。
+    int ImageSize(const std::wstring& imagePath, int index,
+                  unsigned long long* bytes);
+    // 从镜像里**提取指定路径**到 destDir（该目录必须已存在）。
+    // paths 用 Windows 风格、以 \ 开头，支持通配符，例如：
+    //   L"\\Windows\\win.ini"   L"\\Users\\*\\Desktop\\*.txt"
+    // 返回 0 成功；非 0 = wimlib 错误码。
+    int ExtractPaths(const std::wstring& imagePath, int index,
+                     const std::vector<std::wstring>& paths,
+                     const std::wstring& destDir);
+
+    // 镜像里**是否存在某路径**（只读元数据、不解压文件数据 —— solid ESD 也快）。
+    // 用途：不支持的系统预检（I-1，2026-10-06）：Win7+ 必有
+    // `\Windows\system32\winload.exe`，Vista 以前（XP/2003/2000/98）没有 →
+    // 还原前拒绝，避免"格式化完才发现起不来"。
+    // 返回 0 = 查询成功（*exists 有效；路径不存在也是成功）；非 0 = wimlib 错误码。
+    int ImagePathExists(const std::wstring& imagePath, int index,
+                        const std::wstring& path, bool* exists);
+
+    // 扫描子镜像里"Linux 侧（wimlib NTFS-3G 块模式）无法正确还原"的内容
+    // （1019 案 F5 + W2）。只读元数据、秒级（不解文件数据；solid ESD 也快）：
+    //  · 不可写回重解析点：判定 = ea::IsUnsettableReparse 的**无 blob 确定子集**
+    //    （非微软 tag + junction 落非目录）—— Linux apply 会 rc=58 中止在
+    //    mkntfs 之后（目标分区半成品）。
+    //    已知盲区：需 blob 才能定论的 tag 变体扫不出 —— 备份端已排除
+    //    （PIT-135 修订），这里只兜底旧镜像。
+    //  · EFS 加密内容（FILE_ATTRIBUTE_ENCRYPTED）：Linux wimlib 无 EFS 支持，
+    //    apply 会 **rc=0 但加密文件内容丢失（变成 0 字节）** —— 静默数据丢失
+    //    （W2 实测：wimlib 只打 "Ignoring EFS-encrypted data of N files"）。
+    // 用途：B 引擎暂存（重启进 Linux 救援层）前预检，命中任一即由调用方
+    // fail-closed（rc=4），杜绝"mkntfs 完才发现失败 / 数据静默丢失"。
+    // isEncrypted 判定只认 Windows 文件属性（wimlib 1.14 的 C API 不暴露流类型）。
+    // 返回 0 成功（badReparse 填命中全路径，最多 cap 条；encryptedCount 填命中
+    // 的加密目录项数）；非 0 = wimlib 错误码。
+    int ScanImageForLinuxRestore(const std::wstring& imagePath, int index,
+                                 std::vector<std::wstring>& badReparse,
+                                 size_t* encryptedCount, size_t cap = 8);
+
+    // ── 部分成功（1.0 收紧）────────────────────────────────────────────
+    // Capture / Append 在 skipFileErrors=true 下会跳过读不到的文件（权限/占用）。
+    // 0.9.x 那时仍返回 0，脚本与 UI 拿 rc 判断就会把"不完整备份"当完全成功。
+    // 现在镜像照常可用，但返回值是下面这个显式码：**非零、非 wimlib 错误、
+    // 非致命**。调用方必须把它当"部分成功"处理（日志 + 用户提示 + 退出码），
+    // 不能与 rc==0 混同。wimlib 错误码都是正数且远小于本值，不会撞。
+    static constexpr int kWimPartialSkipped = 1001;
+    // 热备写入过程中 VSS 快照被第三方清理/还原点删除：提前中止，避免
+    // 写到 100% 才报 rc=50；调用方应给出“关闭清理工具/改用冷备”的提示。
+    static constexpr int kWimSnapshotLost = 1002;
+
+    static const wchar_t* ErrorString(int code);
+
+private:
+    bool inited_ = false;
+};
+
+}  // namespace seedrecover

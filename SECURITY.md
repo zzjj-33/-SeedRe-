@@ -10,7 +10,7 @@ data loss, privilege escalation, boot failure, or exposure of user data.
 
 Use GitHub's **Security advisories** for this repository:
 
-https://github.com/WooMonlee/SysRecover-Windows-System-Restore-Backup/security/advisories/new
+https://github.com/zzjj-33/-SeedRe-/security/advisories/new
 
 Include, when possible:
 

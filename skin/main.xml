@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wizard pages share a single control tree so path, format and option controls survive navigation. -->
+<Window size="1500,903" caption="0,0,0,78" roundcorner="25,25" mininfo="1500,903">
+  <Font id="1" name="Microsoft YaHei UI" size="23" />
+  <Font id="2" name="Microsoft YaHei UI" size="24" />
+  <ReferenceFrame bkcolor="#FFF7F9FC" inset="1,1,1,1">
+    <VerticalLayout name="Content">
+      <Control float="true" pos="0,0,338,901" bkcolor="#FFECF2FA" mouse="false" />
+      <Control float="true" pos="338,0,339,901" bkcolor="#FFDFE6F0" mouse="false" />
+      <WizardIcon name="Brand" float="true" pos="38,37,98,97" icon="brand" mouse="false" />
+      <SkinLabel name="Product" float="true" pos="117,37,328,95" text="芥子还原" bold="true" fontsize="31" mouse="false" />
+      <WizardRow name="HomeBtn" float="true" pos="22,150,316,226" kind="nav" icon="home" text="首页" shortcut="H" tooltip="回到首页 (Alt+H)" />
+      <WizardRow name="MoreBtn" float="true" pos="22,239,316,315" kind="nav" icon="tool" text="工具箱" shortcut="M" />
+      <WizardRow name="HelpBtn" float="true" pos="22,328,316,404" kind="nav" icon="help" text="使用帮助" />
+      <SkinLabel name="TaskName" float="true" pos="48,280,320,333" fontsize="25" bold="true" visible="false" />
+      <WizardIcon name="StepRail" float="true" pos="40,353,101,616" icon="steps" visible="false" mouse="false" />
+      <SkinLabel name="Step1" float="true" pos="118,353,329,413" fontsize="23" visible="false" />
+      <SkinLabel name="Step2" float="true" pos="118,455,329,515" fontsize="23" visible="false" />
+      <SkinLabel name="Step3" float="true" pos="118,557,329,617" fontsize="23" visible="false" />
+      <Control float="true" pos="45,761,292,763" bkcolor="#FFD7E0ED" mouse="false" />
+      <WizardIcon name="EnvIcon" float="true" pos="46,792,86,832" icon="screen" mouse="false" />
+      <SkinLabel name="Environment" float="true" pos="99,789,328,835" fontsize="22" />
+      <SkinLabel name="VersionLabel" float="true" pos="46,837,329,879" fontsize="20" color="#FF58667A" />
+      <WinBtn name="MinBtn" float="true" pos="1342,0,1420,61" glyph="min" large="true" tooltip="最小化" />
+      <WinBtn name="CloseBtn" float="true" pos="1420,0,1498,61" glyph="close" large="true" tooltip="关闭" />
+      <SkinLabel name="PageTitle" float="true" pos="415,104,1446,176" fontsize="46" bold="true" />
+      <SkinLabel name="PageHint" float="true" pos="417,187,1441,233" fontsize="24" color="#FF4D5D73" />
+      <WizardRow name="InstallTask" float="true" pos="415,277,1423,435" icon="install" text="重装 Windows" tooltip="用 Windows 安装镜像重新安装系统" />
+      <WizardRow name="RestoreTask" float="true" pos="415,453,1423,611" icon="restore" text="恢复系统备份" tooltip="从以前保存的备份恢复系统和软件" />
+      <WizardRow name="BackupTask" float="true" pos="415,629,1423,787" icon="backup" text="备份系统" tooltip="将一个分区保存为备份文件，方便以后恢复" />
+
+      <SkinLabel name="FileLabel" float="true" pos="418,285,1419,334" fontsize="25" bold="true" visible="false" />
+      <SkinEdit name="ImagePath" float="true" pos="415,348,1183,420" fontsize="23" bkcolor="#FFFFFFFF" bordercolor="#FFB4BFCC" borderround="14,14" textcolor="#FF172235" nativebkcolor="#FFFFFFFF" textpadding="20,13,20,13" visible="false" />
+      <SkinButton name="BrowseBtn" float="true" pos="1203,348,1423,420" fontsize="24" role="primary" shortcut="B" visible="false" />
+      <SkinLabel name="NoteLabel" float="true" pos="418,468,1419,517" fontsize="25" bold="true" visible="false" />
+      <WizardCombo name="ImageIndexBox" float="true" pos="415,530,1423,602" visible="false" textpadding="0,0,0,0" />
+      <SkinLabel name="NoteText" float="true" pos="418,530,1421,602" color="#FF59687E" fontsize="23" visible="false" />
+      <SkinEdit name="NoteInput" float="true" pos="415,530,1423,602" fontsize="23" bkcolor="#FFFFFFFF" bordercolor="#FFB4BFCC" textcolor="#FF172235" nativebkcolor="#FFFFFFFF" borderround="14,14" textpadding="20,13,20,13" visible="false" />
+      <SkinButton name="SearchBtn" float="true" pos="415,639,721,704" text="搜索本机镜像" fontsize="22" shortcut="S" visible="false" tooltip="查找附近的 WIM 和 ESD 文件，先显示最新的一份" />
+      <SkinButton name="IsoBtn" float="true" pos="742,639,1061,704" text="从 ISO 提取镜像" fontsize="22" visible="false" />
+      <SkinButton name="VerifyBtn" float="true" pos="1082,639,1423,704" text="检查镜像是否完整" fontsize="22" visible="false" />
+      <SkinLabel name="FormatLabel" float="true" pos="418,635,740,705" text="压缩方式" fontsize="23" visible="false" />
+      <WizardCombo name="FormatBox" float="true" pos="781,636,1423,704" textpadding="0,0,0,0" visible="false" shortcut="T">
+        <TextItem text="省空间 · ESD（较慢）" height="58" fontsize="23" />
+        <TextItem text="均衡 · WIM" height="58" fontsize="23" />
+        <TextItem text="速度优先 · WIM（文件较大）" height="58" fontsize="23" />
+      </WizardCombo>
+
+      <SkinLabel name="DriveLabel" float="true" pos="418,285,1419,334" fontsize="25" bold="true" visible="false" />
+      <PartitionCombo name="PartitionBox" float="true" pos="415,350,1423,482" textpadding="0,0,0,0" visible="false" />
+      <SkinLabel name="PartLoadingText" float="true" pos="418,350,1423,482" text="正在读取分区信息…" color="#FF526177" fontsize="23" visible="false" />
+      <SkinLabel name="PartDetails" float="true" pos="418,500,1421,550" fontsize="22" color="#FF44546B" visible="false" />
+      <GlyphCheck name="UsbCheck" float="true" pos="418,570,1091,625" text="显示 USB 硬盘和 U 盘" boxsize="29" fontsize="23" visible="false" />
+      <SkinButton name="RefreshBtn" float="true" pos="1155,565,1423,630" fontsize="22" text="刷新分区" visible="false" />
+      <SkinLabel name="DriveHint" float="true" pos="418,650,1422,705" fontsize="22" color="#FF8C4A05" visible="false" />
+
+      <SkinLabel name="ReviewPanel" float="true" pos="415,259,1423,532" bkcolor="#FFFFFFFF" bordercolor="#FFDBE2EA" borderround="23,23" visible="false" mouse="false" />
+      <SkinLabel name="FirstLabel" float="true" pos="442,274,668,328" fontsize="22" color="#FF526177" visible="false" />
+      <SkinLabel name="FirstValue" float="true" pos="675,274,1398,328" fontsize="23" bold="true" visible="false" />
+      <SkinLabel name="SecondLabel" float="true" pos="442,335,668,389" fontsize="22" color="#FF526177" visible="false" />
+      <SkinLabel name="SecondValue" float="true" pos="675,335,1398,389" fontsize="23" visible="false" />
+      <SkinLabel name="ThirdLabel" float="true" pos="442,396,668,450" fontsize="22" color="#FF526177" visible="false" />
+      <SkinLabel name="ThirdValue" float="true" pos="675,396,1398,450" fontsize="23" visible="false" />
+      <SkinLabel name="FourthLabel" float="true" pos="442,457,668,511" fontsize="22" color="#FF526177" visible="false" />
+      <SkinLabel name="FourthValue" float="true" pos="675,457,1398,511" fontsize="22" visible="false" />
+      <SkinButton name="AdvancedBtn" float="true" pos="415,552,716,614" text="高级选项" fontsize="23" visible="false" />
+      <SkinButton name="DetailsBtn" float="true" pos="732,552,1040,614" text="查看完整信息" fontsize="23" role="link" visible="false" />
+      <GlyphCheck name="Acknowledge" float="true" pos="418,643,1423,707" fontsize="23" boxsize="30" visible="false" />
+      <GlyphCheck name="VerifyCheck" float="true" pos="418,272,1420,333" text="开始前完整检查镜像（耗时较长）" fontsize="24" boxsize="29" visible="false" />
+      <GlyphCheck name="Universal" float="true" pos="418,363,1420,424" text="恢复到另一台电脑，尝试适配硬盘驱动（Windows 10/11）" fontsize="24" boxsize="29" visible="false" />
+      <GlyphCheck name="BootCheck" float="true" pos="418,454,1420,515" text="只添加开机恢复入口，本次不恢复系统" fontsize="24" boxsize="29" visible="false" />
+      <SkinButton name="BootMenuBtn" float="true" pos="415,456,1418,515" fontsize="22" visible="false" />
+      <SkinLabel name="MethodLabel" float="true" pos="418,262,831,329" fontsize="23" text="备份方式" visible="false" />
+      <WizardCombo name="MethodBox" float="true" pos="838,261,1423,328" visible="false" textpadding="0,0,0,0">
+        <TextItem text="正常备份（系统快照）" height="58" fontsize="23" />
+        <TextItem text="离线备份（PE 或未使用的分区）" height="58" fontsize="23" />
+        <TextItem text="重启后备份当前系统" height="58" fontsize="23" />
+        <TextItem text="向已有备份追加时间点" height="58" fontsize="23" />
+        <TextItem text="向已有备份追加时间点（离线）" height="58" fontsize="23" />
+      </WizardCombo>
+      <SkinLabel name="CpuLabel" float="true" pos="418,351,831,418" fontsize="23" text="处理器用量上限" visible="false" />
+      <WizardCombo name="CpuCapBox" float="true" pos="838,350,1423,417" visible="false" textpadding="0,0,0,0" shortcut="C">
+        <TextItem text="不限制" height="58" fontsize="23" />
+        <TextItem text="CPU 75%" height="58" fontsize="23" />
+        <TextItem text="CPU 50%" height="58" fontsize="23" />
+        <TextItem text="CPU 25%" height="58" fontsize="23" />
+      </WizardCombo>
+      <GlyphCheck name="EspChk" float="true" pos="418,454,957,515" text="包含启动分区（ESP）" fontsize="23" boxsize="29" visible="false" />
+      <SkinButton name="EncryptBtn" float="true" pos="976,449,1423,516" fontsize="23" visible="false" />
+      <GlyphCheck name="Silent" float="true" pos="418,548,1420,609" fontsize="24" boxsize="29" visible="false" />
+      <SkinLabel name="AdvancedHint" float="true" pos="418,630,1423,703" fontsize="22" color="#FF8A4806" visible="false" />
+
+      <WizardRow name="Row1" float="true" pos="415,263,1423,365" kind="tool" visible="false" />
+      <WizardRow name="Row2" float="true" pos="415,375,1423,477" kind="tool" visible="false" />
+      <WizardRow name="Row3" float="true" pos="415,487,1423,589" kind="tool" visible="false" />
+      <WizardRow name="Row4" float="true" pos="415,599,1423,701" kind="tool" visible="false" />
+      <WizardRow name="Row5" float="true" pos="415,711,1423,813" kind="tool" visible="false" />
+      <SkinButton name="SiteLink" float="true" pos="1066,746,1423,814" text="打开交流论坛" role="link" fontsize="23" visible="false" />
+      <SkinButton name="BackBtn" float="true" pos="415,747,640,815" text="上一步" fontsize="24" visible="false" />
+      <SkinButton name="CheckOnlyBtn" float="true" pos="1143,747,1423,815" text="检查镜像" fontsize="24" role="primary" enabled="false" visible="false" />
+      <SkinButton name="NextBtn" float="true" pos="1143,747,1423,815" text="下一步" fontsize="24" role="primary" visible="false" />
+      <SkinButton name="FinishBtn" float="true" pos="1143,747,1423,815" text="返回首页" role="primary" fontsize="24" visible="false" />
+      <SkinLabel name="ResultHint" float="true" pos="418,637,1422,714" fontsize="23" color="#FF087464" visible="false" />
+      <SkinButton name="MainAction" float="true" pos="1097,747,1423,815" fontsize="24" role="primary" enabled="false" visible="false" />
+      <SkinButton name="DoneBtn" float="true" pos="1143,747,1423,815" text="返回核对" fontsize="24" role="primary" visible="false" />
+      <SkinLabel name="RunningTitle" float="true" pos="418,245,1421,312" fontsize="28" bold="true" visible="false" />
+      <SkinLabel name="RunningPath" float="true" pos="418,545,1422,616" fontsize="23" visible="false" />
+      <SkinLabel name="RunningHint" float="true" pos="418,632,1422,710" fontsize="23" color="#FF4A5A70" visible="false" />
+      <RoundProgress name="Progress" float="true" pos="418,475,1278,489" value="0" visible="false" />
+      <RoundProgress name="PostProgress" float="true" pos="418,502,1278,514" value="0" visible="false" />
+      <SkinLabel name="PercentText" float="true" pos="1280,451,1423,513" fontsize="27" align="right" visible="false" />
+      <WizardIcon name="InfoIcon" float="true" pos="416,850,449,883" icon="info" mouse="false" />
+      <SkinLabel name="StatusText" float="true" pos="464,840,1436,891" fontsize="21" color="#FF53657D" />
+    </VerticalLayout>
+  </ReferenceFrame>
+</Window>

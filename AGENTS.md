@@ -1,4 +1,4 @@
-# AGENTS.md — SysRecover 开发规则
+# AGENTS.md — SeedRecover 开发规则
 
 > 维护者：DreamGrain。这里只放规则、用户定稿和按任务查阅入口，不保存构建结果或历史进度。
 > 版本唯一来源：[src/common/version.h](src/common/version.h)；实施状态：[docs/41](docs/41-可靠性整改与易用性计划.md)；
@@ -48,6 +48,8 @@
 | 磁盘枚举、目标选择、写盘 | [docs/05](docs/05-磁盘枚举与安全红线.md)、PIT-269/281、§11 |
 | 修改/诊断/审查 | [docs/43](docs/43-项目工程技能与使用约定.md)和对应技能；状态只看 docs/41/42 |
 | 首次接手 / 换机器 | [docs/README.md](docs/README.md)、[docs/11](docs/11-接手指南（读我优先）.md)、[docs/10](docs/10-新环境交接说明.md) |
+| QEMU 真实 ESD 端到端还原/装机测试 | [docs/47](docs/47-Win10ESD端到端还原测试台.md)、§12 |
+| 秒级多还原点 | [B 独立软件：离线切点、未完续做、仅手动建点；插件另议](experiments/restorepoint_lab/DESIGN-B.md) |
 
 ### 0.3 固定命令与独立工具（2026-11-18）
 
@@ -55,6 +57,9 @@
 - 构建：`mingw32-make SHELL=C:/Windows/System32/cmd.exe check`（另有
   `all/package/portable/rescue-payload/dist-check/icons`）；`SHELL` 不能省。
 - PATH 顺序：`D:\Prog\ProgIDE\mingw64\bin` → `msys64\usr\bin` → `Python\Python313`。
+- QEMU/VM 场景测试：工具、镜像与矩阵命令见
+  [docs/47](docs/47-Win10ESD端到端还原测试台.md)；Win10/Win11 ESD 留在
+  `D:\Software\System`（只读，不搬不改，见 §19.2）。
 - 交付：`capture-workspace.ps1`（只写 temp/evidence）→ `version.py --bump` →
   `check` → `portable`（内含 smoke/SHA256/dist-check/图标）。
 - 版本：唯一来源 version.h；`version.py --check/--bump/--filename/--display`。
@@ -63,7 +68,7 @@
 
 ## 1. 产品与固定边界
 
-- 九转还原 / SysRecover：原生 Windows C++、Win32 + 经典 Duilib；支持 Windows 7/10/11 与 PE。
+- 芥子还原 / SeedRe / SeedRecover：原生 Windows C++、Win32 + 经典 Duilib；支持 Windows 7/10/11 与 PE。
 - A 引擎 = Windows 解压 + Linux 改名交换；B 引擎 = Linux apply。
   PE/非运行系统目标可以就地还原，不用救援重启替代该能力。
 - 完整单文件 <50,000,000 字节，运行库随包。旧 <10MB 架构目标不是完整包门禁。
@@ -84,10 +89,10 @@
 - 工具根 D:\Prog\ProgIDE；GCC 14.2.0，_WIN32_WINNT=0x0601，Release x64+x86。
   Python 也从该根找，禁 Microsoft Store 占位符。MinGW bin 放 PATH 前，避免 cc1plus 静默失败。
 - 只用现有 Makefile；精确路径、参数、命令及载荷构建说明见 docs/06，不能写死其它机器路径。
-- 展开包根 SysRecover*.exe 是 x86 通用入口，自动选 x64/ 真程序或根 *_x86.exe。
+- 展开包根 SeedRecover*.exe 是 x86 通用入口，自动选 x64/ 真程序或根 *_x86.exe。
   单文件外层也是 x86，完整展开后直接选择适合位数的主程序，并持有缓存租约。
   用户正常只双击一次。
-- 无 WOW64 的纯 x64 PE 不能先运行 x86 外层，须用完整展开包 x64\SysRecoverUI.exe。
+- 无 WOW64 的纯 x64 PE 不能先运行 x86 外层，须用完整展开包 x64\SeedRecoverUI.exe。
   不要求用户另装运行库，不宣称这种 PE 能直接启动单文件。IA32 UEFI 资产不在支持链内。
 - CLI 与 GUI 入口分别保留控制台/无黑框语义；标准句柄、参数和退出码不得因分流丢失。
 - ReexecX64IfNeeded 的兼容自举、AppDir 上移规则保持；原 EXE 目录不等于资源/日志家。
@@ -104,7 +109,7 @@ wimlib.h 不泄漏到上层。自有源码、头文件、新增/未跟踪文件�
 ## 5. 跨层契约
 
 contract_version=1；完整字段、文件位置、强身份类型和日志家见 docs/04。
-任务 conf/json 副件位于软件家，_zjresy*.log 主发现文件位于本次目标根，
+任务 conf/json 副件位于软件家，_seedre*.log 主发现文件位于本次目标根，
 progress.json 是机器读取状态。发现文件只给候选，写入前仍独立核唯一身份。
 GPT GUID 或 MBR 现有签名必须结合精确偏移/大小；不按盘符、首盘或同布局猜目标。
 增量 esp_index/ea_index 缺省表示无子镜像，不升级契约号；Windows-only 准备元数据同包兼容。
@@ -126,9 +131,9 @@ wim 源根规范化为带尾斜杠形式；磁盘/卷身份错误不降级为“
 
 - 原件/软件家/日志优先安全本地位置，保留中文；数据分区=非本次目标分区，不要求第二块
   硬盘。Windows 能读/BitLocker 已解锁不证明 Linux 重启能读；网络/光盘/USB 不作可靠常驻家。
-- BIOS 启动副本仍用已支持部署分区的根 grldr/grldr.mbr/menu.lst 和 ZJRESTORE\boot；
+- BIOS 启动副本仍用已支持部署分区的根 grldr/grldr.mbr/menu.lst 和 SeedRecover\boot；
   当前部署分区是本次目标；grldr 根搜索是技术限制，三件套根是项目约定，不能说三者都
-  绝对只能根。UEFI/Secure Boot 副本在本次强身份确认 ESP 的 \EFI\ZJRESTORE，不能全搬
+  绝对只能根。UEFI/Secure Boot 副本在本次强身份确认 ESP 的 \EFI\SeedRecover，不能全搬
   进普通软件文件夹。
 - 没有非目标分区时保留现有目标部署兜底，不新增“必须数据盘”的拒绝。改 BIOS 部署分区
   必须同步部署/BCD/自检/bootfix/返回/菜单重建/卸载/Linux 清理和旧任务兼容；不能单改
@@ -156,6 +161,8 @@ GUI 到 UI 线程 PostMessage 并节流；取消从生产接口收口，不能�
 - 正常还原的主要选项/风险尽早集中一次确认，区分就地“开始还原”和暂存“先解压再重启”。
   CanRestoreInPlace 用同一生产判断；确认后目标、卷映射、镜像/索引、准备选项与执行方式
   冻结。不追加独立“暂存成功”弹窗，不偷换目标/执行方式；破坏性操作保留最终确认。
+- **先解决再报错**：ESP 空间不足、旧文件占用等阻塞不能只弹错误；须给自动清理
+  自有旧文件、重试、换小载荷、取消等选择，只清可识别自有文件并留日志
 - 忙时 WM_CLOSE 与按钮共用 AskBusyClose；默认继续等待，ESC 安全，可选终止并退出。
   保持消息泵，安全步骤间取消并 join；分区/引导/任务武装不得十秒强杀。只有明确原子
   半成品的安全操作可超时兜底，原成品不动；取消不弹重试/自动重启。停止晚于提交/写盘
@@ -168,9 +175,9 @@ GUI 到 UI 线程 PostMessage 并节流；取消从生产接口收口，不能�
 
 ### 9.1 装机前旧系统与首启选择（用户定稿；PIT-282）
 
-- **标志名用户指定**：旧系统目录写 `~old\Windows\NineRestore.txt`，明文含 `state`、
+- **标志名用户指定**：旧系统目录写 `~old\Windows\SeedRecover.txt`，明文含 `state`、
   处理版本 `software_version`、生成版本 `created_version` 和中英说明；来源不明写
-  `unknown`。只有 Users/空壳时放残留根 `~old\NineRestore.txt`，不建假的 Windows 目录。
+  `unknown`。只有 Users/空壳时放残留根 `~old\SeedRecover.txt`，不建假的 Windows 目录。
 - 状态：`pending`=首次待问（空文件兼容）；`keep`=保留并继续提醒；`keep-no-prompt`=
   保留且不再提醒；`delete`=已批准删除；`delete-and-self-delete`=删除后自删。
   还原前用户明确“不保留”则记 delete，仍自动清理；不是每次都重问。
@@ -187,8 +194,12 @@ GUI 到 UI 线程 PostMessage 并节流；取消从生产接口收口，不能�
 - 未分类、中断或用户保留的旧树再次还原时只改名让位至 `.zj-rollback`，不当垃圾自动删。
   `.zj-trash` 是另一类清理容器（PIT-259）；空间/管理不足应改善说明与显式管理，不能用
   自动限额删除替代保留承诺。“删除后自删”仍须最终确认，前置清理失败不自删。
+- 旧系统只保留一个：已有 `~old` 先确认删除旧的，当前系统作唯一旧系统；
+  失败菜单须返回安装前系统。
 - **“删除后自删”范围（2026-11-14 定稿）**：普通入口只删桌面快捷方式（程序在桌面才删
-  目录），Program Files/日志/U 盘副本保留；最强自删与删除日志只在「更多功能」。
+  目录），Program Files/日志/U 盘副本保留；「更多功能」提供自删除本程序、
+  删除后备恢复系统（保留的旧系统 `~old`）与删除日志；自删除弹窗可勾选一并
+  删除引导菜单/救援层和旧系统，不存在时置灰。
 
 ### 9.2 复用、提示、权限与重试的区别（近期定稿）
 
@@ -273,6 +284,10 @@ libwim 动态可替换、经典 Duilib MIT/BSD、自有 MIT、GPL 二进制独�
 ## 15. UI 外观与说明
 
 用户定稿布局/配色/自绘控件保持，逐像素几何和历史截图移入 docs/ui-design。
+主界面按显示器 DPI 自动缩放：100% 约 960 宽、200% 1500 宽，不改变 Windows 显示设置；
+几何设计稿仍以 1500×844 为源，运行时统一缩放。
+可能超过约 1 秒的打包、搜索、导出、扫描等动作必须后台执行并显示百分比或脉冲进度；
+启动前只保留出首帧必需工作，其余移到界面显示之后。
 改外观前读取该专题；不能因资料不常驻就重设计 UI。设计定稿不等于实际截图/点击验收通过。
 GUI/CLI 用户文案最终走 Tr，详细规则 §18。
 
@@ -313,10 +328,11 @@ B/C 未交付迭代可聚焦回归，不必每行打包；产品代码要编译�
 
 ### 17.3 品牌与技术标识
 
-九转还原 / SysRecover 不擅改；引导名 NineRestore（含临时）。Windows\NineRestore.txt
-是用户指定名；ZJRESTORE/_zjresy/zjrestore-lite/zjre=1 是技术标识；exe 名不改；
-图标见 ui-design §19。右下角链接为「反馈」；动作动词用「还原」（恢复环境等除外）；
-文案见 ui-design §20。维护者署名不误改；品牌变更核全仓消费端。
+芥子还原 / SeedRe / SeedRecover 不擅改；引导名 SeedRecover（含临时，作为兼容技术标识保留）。
+Windows\SeedRecover.txt 是用户指定名；SeedRecover/_seedre 是技术标识；
+exe 名统一 SeedRecover*.exe，旧 SysRecover*.exe 只作 LEGACY 识别；
+图标见 ui-design §19。右下角链接为「反馈」；动作词/页签按 ui-design §20；
+维护者署名不误改；品牌变更核全仓消费端。
 
 ### 17.4 资源与搜索
 
@@ -381,7 +397,7 @@ CLI/GUI 位数分流后安装崩溃处理；dump/txt/调用栈入统一 logs/cra
 ## 18. 国际化纪律（i18n）
 
 键是中文源文本本身：`Tr(L"开始备份")` 中文直显、英文查词典、缺失回退原文。语言优先
-`--lang` → `SYSRECOVER_LANG` → 系统语言；词典随 AppDir/lang，GUI XML 加载时翻译。
+`--lang` → `SEEDRECOVER_LANG` → 系统语言；词典随 AppDir/lang，GUI XML 加载时翻译。
 `.lang` 为 UTF-8 `key=value`，可有 BOM；不 strip，前后空格有意义；首个未转义 `=` 分隔，
 `\n/\r/\t/\\/\=` 三端一致。译文只改 `tools/i18n-en.py` 再 `--gen-lang`；不能手改成品
 词典绕过 C5。
@@ -390,7 +406,7 @@ CLI/GUI 位数分流后安装崩溃处理；dump/txt/调用栈入统一 logs/cra
 `check-i18n.py`：C1 漏 Tr、C2 缺键/死键、C3 英文残汉字、C4 占位符不一致、C5 表/.lang
 不同步；宽度另查 `check-widths.py`；单测不代替 GUI 字体/截断/点击。机制见 ui-design §8。
 边界：翻 GUI/CLI 提示、帮助、advice 与皮肤属性；不翻机器日志/历史/进度/契约、救援层
-屏幕和固定品牌/技术标识；NineRestore 状态文件中英说明按协议保留。运行期异常细节/
+屏幕和固定品牌/技术标识；SeedRecover 状态文件中英说明按协议保留。运行期异常细节/
 未知编码不强转成翻译键，保留真实来源；漏译回退不崩不等于可交付漏译；
 词条数/体积只记当次验收，不写死在规范。
 
@@ -398,12 +414,15 @@ CLI/GUI 位数分流后安装崩溃处理；dump/txt/调用栈入统一 logs/cra
 
 | 类别 | 固定位置/处理 |
 |---|---|
-| 项目 | `<仓库根>`，含源码/文档/构建；旧archive/SysRecover仅历史 |
+| 项目 | D:\Prog\_Project\SeedRe，含源码/文档/构建；旧 D:\Prog\_Project\9SinoRecover 仅归档，不再作为主目录 |
 | 编译工具/安装包 | D:\Prog\ProgIDE；安装包在其installers，不换系统盘临时工具 |
 | 非编译工具 | D:\Prog\Tools |
 | 软件安装包库 | D:\Software\_我的U盘\Software\常用安装软件，死目录，不搬不删不整理 |
 | 用户镜像/部署/VM库 | D:\Software\System，整树禁止搬、删、纳入清理 |
 | 授权成品 | D:\根，按用户文件名；不是开发临时物，镜像等输出按用户指定位置 |
+| 用户反馈 | `D:\Prog\_Project\SeedRe\用户反馈`；新反馈/待检测放这里，经过检测的内容归档到其下 `old`；查历史反馈先查 `old` |
+
+> 用户反馈目录：新到内容放 `用户反馈\`；我完成检测后归档到 `用户反馈\old\`。查看以前的反馈先查 `old`。
 
 ### 19.1 temp 分类（清理只扫 scratch）
 

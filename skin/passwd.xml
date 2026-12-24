@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window size="540,248" caption="0,0,0,54" roundcorner="18,18" mininfo="540,248">
+  <Font id="1" name="Microsoft YaHei UI" size="14" />
+  <VerticalLayout bkcolor="#FF9BAABC" inset="1,1,1,1">
+    <VerticalLayout name="Panel" bkcolor="#FFFFFFFF" inset="1,1,1,1">
+      <VerticalLayout name="Content">
+        <Control name="TopBarBg" float="true" pos="0,0,536,54" bkcolor="#FFFFFFFF" mouse="false" />
+        <Control name="ButtonArea" float="true" pos="0,176,536,244" bkcolor="#FFF3F6FA" mouse="false" />
+        <SkinLabel name="DlgTitle" float="true" pos="24,14,475,48" text="镜像密码" fontsize="20" bold="true" color="#FF152237" />
+        <WinBtn name="DlgClose" float="true" pos="486,4,528,40" glyph="close" />
+        <SkinLabel name="DlgMsg1" float="true" pos="24,53,512,83" fontsize="14" color="#FF34455D" />
+        <SkinEdit name="PwdEdit" float="true" pos="24,91,512,129" password="true" fontsize="15" bkcolor="#FFFFFFFF" bordercolor="#FFA8B7CA" borderround="10,10" textcolor="#FF1B2432" nativebkcolor="#FFFFFFFF" textpadding="10,7,10,7" />
+        <SkinLabel name="DlgMsg2" float="true" pos="24,136,512,166" fontsize="13" color="#FF506179" />
+        <SkinButton name="BtnCancel" float="true" pos="242,189,372,227" text="取消" fontsize="14" />
+        <SkinButton name="BtnOK" float="true" pos="382,189,512,227" text="确定" fontsize="14" role="primary" />
+      </VerticalLayout>
+    </VerticalLayout>
+  </VerticalLayout>
+</Window>
