@@ -31,13 +31,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           mingw32-make -f Makefile SHELL=cmd.exe all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/smoke-cli.py dist/x64/SysRecover.exe
+          python tools/smoke-cli.py dist/x64/SeedRecover.exe dist/x64/SeedRecoverCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload x64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SysRecover-x64-${{ github.sha }}
+          name: SeedRecover-x64-${{ github.sha }}
           path: dist/x64
           if-no-files-found: error
   windows-x86:
@@ -66,17 +66,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           mingw32-make -f Makefile SHELL=cmd.exe ARCH=x86 all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/smoke-cli.py dist\SysRecover_x86.exe dist\SysRecoverCheck_x86.exe
+          python tools/smoke-cli.py dist\SeedRecover_x86.exe dist\SeedRecoverCheck_x86.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload x86 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SysRecover-x86-${{ github.sha }}
+          name: SeedRecover-x86-${{ github.sha }}
           path: |
-            dist/SysRecover_x86.exe
-            dist/SysRecoverUI_x86.exe
-            dist/SysRecoverCheck_x86.exe
+            dist/SeedRecover_x86.exe
+            dist/SeedRecoverUI_x86.exe
+            dist/SeedRecoverCheck_x86.exe
           if-no-files-found: error
 
   static:
@@ -168,7 +168,7 @@ jobs:
       - name: Upload release bundle
         uses: actions/upload-artifact@v4
         with:
-          name: SysRecover-release-${{ github.sha }}
+          name: SeedRecover-release-${{ github.sha }}
           path: dist
           if-no-files-found: error
 
