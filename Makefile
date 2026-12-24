@@ -237,7 +237,8 @@ all: cli gui wimcheck
 	@if exist $(subst /,\,$(UCRT))\*.dll copy /Y $(subst /,\,$(UCRT))\*.dll $(subst /,\,$(DISTDIR))\ >nul
 	@if not exist dist\lang mkdir dist\lang
 	@copy /Y lang\*.lang dist\lang\ >nul
-
+	@if not exist $(subst /,\,$(DISTDIR))\lang mkdir $(subst /,\,$(DISTDIR))\lang
+	@copy /Y lang\*.lang $(subst /,\,$(DISTDIR))\lang\ >nul
 cli: $(CLI_OUT)
 wimcheck: $(CHECK_OUT)
 
