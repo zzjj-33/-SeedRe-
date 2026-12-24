@@ -1,5 +1,14 @@
 # Read-only source capture plus isolated overwrite/traversal/junction counterexamples.
 $ErrorActionPreference = 'Stop'
+function Get-FileSha256([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try { $bytes = $sha.ComputeHash($stream) } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '')
+}
+
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $id = [Guid]::NewGuid().ToString('N')
 $evidence = Join-Path $root ('temp\evidence\snapshot-tool-test-'+$id)
@@ -16,9 +25,9 @@ try {
     [IO.Directory]::CreateDirectory($protected) | Out-Null
     $out = Join-Path $evidence 'ok.zip'
     & $capture -Out $out
-    $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash
+    $hash = (Get-FileSha256 $out)
     Must-Reject $out
-    if ((Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash -ne $hash) { throw 'Existing snapshot changed' }
+    if ((Get-FileSha256 $out) -ne $hash) { throw 'Existing snapshot changed' }
     Must-Reject (Join-Path $protected 'escaped.zip')
     & cmd.exe /d /c mklink /J $junction $protected | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Isolated junction creation failed' }

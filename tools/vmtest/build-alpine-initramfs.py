@@ -84,7 +84,7 @@ APKS = [
     'ntfs-3g-libs-2026.2.25-r0.apk',
     'ntfs-3g-progs-2026.2.25-r0.apk',
     'fuse3-libs-3.16.2-r0.apk',
-    'musl-1.2.5-r3.apk',
+    'musl-1.2.5-r4.apk',
     'blkid-2.40.1-r1.apk',
     'libblkid-2.40.1-r1.apk',
     'libuuid-2.40.1-r1.apk',
