@@ -231,9 +231,12 @@ GUI_RC     = src/gui/SeedRecoverUI.rc
 # "if not exist ..." 是 cmd 语法，在 sh 下会语法错误，别再仿写）。
 GUI_RC_OBJ = $(OBJDIR)/SeedRecoverUI_rc.o
 
+# 词库：AppDir() 从 <root>\lang\ 读取；all 也暂存，保证 make all + smoke-cli 在干净检出上可跑
 all: cli gui wimcheck
 	@copy /Y $(subst /,\,$(WIMLIB))\libwim-15.dll $(subst /,\,$(DISTDIR))\ >nul
 	@if exist $(subst /,\,$(UCRT))\*.dll copy /Y $(subst /,\,$(UCRT))\*.dll $(subst /,\,$(DISTDIR))\ >nul
+	@if not exist dist\lang mkdir dist\lang
+	@copy /Y lang\*.lang dist\lang\ >nul
 
 cli: $(CLI_OUT)
 wimcheck: $(CHECK_OUT)
