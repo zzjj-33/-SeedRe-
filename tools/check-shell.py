@@ -473,15 +473,46 @@ def _payload_sources():
     return out
 
 
+def _dirty_payload_sources():
+    """返回工作区里相对 git HEAD 有改动的载荷源文件；不是 git 检出则返回 None。"""
+    if not os.path.isdir(os.path.join(ROOT, ".git")):
+        return None
+    paths = _payload_sources()
+    try:
+        r = subprocess.run(
+            ["git", "-c", "core.quotepath=false", "-C", ROOT, "status", "--porcelain", "--"] + paths,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, ValueError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = []
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        if len(line) > 3:
+            out.append(line[3:].strip().strip(chr(34)))
+    return out
+
+
 def payload_freshness_violations():
-    """C6：源文件 mtime 晚于 initramfs = 载荷过期，报出具体文件。"""
+    """C6：源文件 mtime 晚于 initramfs = 载荷过期，报出具体文件。
+
+    干净 git 检出下所有文件 mtime 由检出顺序决定，不代表编辑先后；
+    内容一致性由 C5 把关，因此 git 工作区里只检查确实有改动的源文件，
+    避免全新 clone / CI 误报。非 git 检出（如解压的源码包）保持 mtime 语义。
+    """
     cpio = os.path.join(ROOT, INITRAMFS_PATH)
     if not os.path.isfile(cpio):
         return []
     built = os.path.getmtime(cpio)
+    dirty = _dirty_payload_sources()
+    candidates = _payload_sources() if dirty is None else sorted(set(dirty))
     stale = []
-    for rel in _payload_sources():
-        if os.path.getmtime(os.path.join(ROOT, rel)) > built:
+    for rel in candidates:
+        p = os.path.join(ROOT, rel)
+        if not os.path.isfile(p):
+            continue
+        if os.path.getmtime(p) > built:
             stale.append(rel)
     if not stale:
         return []
